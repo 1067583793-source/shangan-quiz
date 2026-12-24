@@ -1,0 +1,1359 @@
+const STORAGE_KEY = "shangan-quiz-v2";
+
+const ICONS = {
+  home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-7h6v7"/>',
+  shuffle:
+    '<path d="m18 14 4 4-4 4"/><path d="m18 2 4 4-4 4"/><path d="M2 18h1.97a4 4 0 0 0 3.3-1.74l7.46-10.52A4 4 0 0 1 18.03 4H22"/><path d="M2 6h1.97a4 4 0 0 1 3.3 1.74l.7.98"/><path d="m14.7 15.28.7.98A4 4 0 0 0 18.7 18H22"/>',
+  layers:
+    '<path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/>',
+  notebookPen:
+    '<path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"/><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><path d="M21.4 6.6a2.1 2.1 0 0 0-3-3L10 12l-1 4 4-1 8.4-8.4Z"/>',
+  fileCheck:
+    '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="m9 15 2 2 4-4"/>',
+  chart:
+    '<path d="M3 3v18h18"/><path d="M7 16v-4"/><path d="M12 16V8"/><path d="M17 16V5"/>',
+  chevronLeft: '<path d="m15 18-6-6 6-6"/>',
+  chevronRight: '<path d="m9 18 6-6-6-6"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  check: '<path d="m20 6-11 11-5-5"/>',
+  trash:
+    '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 15H6L5 6"/><path d="M10 11v5"/><path d="M14 11v5"/>',
+  rotateCcw:
+    '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+  play: '<polygon points="6 3 20 12 6 21 6 3"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  lightbulb:
+    '<path d="M9 18h6"/><path d="M10 22h4"/><path d="M8.5 14.5A7 7 0 1 1 15.5 14.5c-.9.7-1.5 1.6-1.5 2.5h-4c0-.9-.6-1.8-1.5-2.5Z"/>',
+  flag: '<path d="M5 22V4"/><path d="M5 5c5-3 9 3 14 0v10c-5 3-9-3-14 0"/>',
+  bookOpen:
+    '<path d="M2 4h7a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2Z"/><path d="M22 4h-7a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h8Z"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  checkCircle: '<circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.3 2.3 4.7-5"/>',
+  xCircle: '<circle cx="12" cy="12" r="9"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>',
+  arrowRight: '<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>',
+  listChecks:
+    '<path d="m3 7 2 2 4-4"/><path d="m3 17 2 2 4-4"/><path d="M13 7h8"/><path d="M13 17h8"/>',
+  bookmark: '<path d="M6 3h12v18l-6-4-6 4Z"/>',
+  timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M9 2h6"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  housePlus: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h5"/><path d="M19 14v7"/><path d="M15.5 17.5h7"/>'
+};
+
+function icon(name, size = "") {
+  return `<svg class="icon ${size}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.bookOpen}</svg>`;
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+function todayKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function defaultStore() {
+  return {
+    stats: {
+      answered: 0,
+      correct: 0,
+      days: {},
+      banks: {}
+    },
+    wrong: {},
+    history: [],
+    currentSession: null
+  };
+}
+
+function loadStore() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+    if (!parsed || typeof parsed !== "object") return defaultStore();
+    return {
+      ...defaultStore(),
+      ...parsed,
+      stats: { ...defaultStore().stats, ...(parsed.stats || {}) },
+      wrong: parsed.wrong || {},
+      history: Array.isArray(parsed.history) ? parsed.history : []
+    };
+  } catch {
+    return defaultStore();
+  }
+}
+
+const store = loadStore();
+
+function saveStore() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    showToast("本地存储空间不足，本次进度可能无法长期保存");
+  }
+}
+
+const state = {
+  catalog: null,
+  chapterCache: new Map(),
+  view: "home",
+  overlay: null,
+  setup: {
+    randomBank: "all",
+    count: 20,
+    moduleBank: "sx3600",
+    moduleId: null,
+    paperSize: 20,
+    ratio: "focus"
+  },
+  session: store.currentSession || null,
+  result: null,
+  wrongFilter: "all",
+  wrongLimit: 30,
+  multiSelected: [],
+  loading: false
+};
+
+function findBank(bankId) {
+  return state.catalog?.banks.find((bank) => bank.id === bankId);
+}
+
+function allChapters(bank) {
+  return bank.parts.flatMap((part) => part.chapters.map((chapter) => ({ ...chapter, part: part.name })));
+}
+
+function findChapter(bankId, chapterId) {
+  const bank = findBank(bankId);
+  if (!bank) return null;
+  return allChapters(bank).find((chapter) => chapter.id === chapterId) || null;
+}
+
+async function loadCatalog() {
+  if (state.catalog) return state.catalog;
+  const response = await fetch("./data/catalog.json", { cache: "no-cache" });
+  if (!response.ok) throw new Error("题库目录加载失败");
+  state.catalog = await response.json();
+  if (!findBank(state.setup.moduleBank)) {
+    state.setup.moduleBank = state.catalog.banks[0]?.id || "sx3600";
+  }
+  return state.catalog;
+}
+
+async function loadChapter(bankId, chapterId) {
+  const cacheKey = `${bankId}:${chapterId}`;
+  if (state.chapterCache.has(cacheKey)) return state.chapterCache.get(cacheKey);
+  const chapter = findChapter(bankId, chapterId);
+  if (!chapter) return [];
+  const response = await fetch(`./${chapter.file}`);
+  if (!response.ok) throw new Error(`章节题库加载失败：${chapter.name}`);
+  const questions = (await response.json()).filter((question) => question.answer?.length);
+  state.chapterCache.set(cacheKey, questions);
+  return questions;
+}
+
+async function loadChapters(bankId, chapterIds) {
+  const uniqueIds = [...new Set(chapterIds)];
+  const groups = await Promise.all(uniqueIds.map((chapterId) => loadChapter(bankId, chapterId)));
+  return groups.flat();
+}
+
+function shuffle(items) {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function weightedPick(items, weightKey) {
+  const total = items.reduce((sum, item) => sum + Math.max(1, item[weightKey] || 1), 0);
+  let cursor = Math.random() * total;
+  for (const item of items) {
+    cursor -= Math.max(1, item[weightKey] || 1);
+    if (cursor <= 0) return item;
+  }
+  return items[items.length - 1];
+}
+
+async function sampleFromBank(bankId, count) {
+  const bank = findBank(bankId);
+  if (!bank) return [];
+  const remaining = shuffle(allChapters(bank));
+  const selected = [];
+  let candidateCount = 0;
+  const targetCandidates = Math.min(bank.count, Math.max(count * 2, count + 24));
+
+  while (remaining.length && (candidateCount < targetCandidates || selected.length < 2)) {
+    const chapter = weightedPick(remaining, "count");
+    remaining.splice(remaining.indexOf(chapter), 1);
+    selected.push(chapter);
+    candidateCount += chapter.count;
+  }
+
+  const questions = await loadChapters(bankId, selected.map((chapter) => chapter.id));
+  return shuffle(questions).slice(0, Math.min(count, questions.length));
+}
+
+function allocateAcrossBanks(bankIds, count) {
+  const banks = bankIds.map(findBank).filter(Boolean);
+  const total = banks.reduce((sum, bank) => sum + bank.count, 0) || 1;
+  const allocations = banks.map((bank) => ({
+    bankId: bank.id,
+    exact: (count * bank.count) / total,
+    count: Math.floor((count * bank.count) / total)
+  }));
+  let remainder = count - allocations.reduce((sum, item) => sum + item.count, 0);
+  for (let i = 0; remainder > 0 && i < 20; i += 1) {
+    const target = [...allocations].sort((a, b) => (b.exact % 1) - (a.exact % 1))[i % allocations.length];
+    target.count += 1;
+    remainder -= 1;
+  }
+  return allocations.filter((item) => item.count > 0);
+}
+
+async function makeRandomSession(bankChoice, count) {
+  const bankIds = bankChoice === "all" ? state.catalog.banks.map((bank) => bank.id) : [bankChoice];
+  const allocations = bankChoice === "all" ? allocateAcrossBanks(bankIds, count) : [{ bankId: bankChoice, count }];
+  const groups = await Promise.all(allocations.map((item) => sampleFromBank(item.bankId, item.count)));
+  const questions = shuffle(groups.flat()).slice(0, count);
+  if (!questions.length) throw new Error("没有可用题目");
+  const title = bankChoice === "all" ? "三库随机练习" : `${findBank(bankChoice).shortName}随机练习`;
+  return createSession(questions, {
+    mode: "random",
+    title,
+    subtitle: `${questions.length} 题 · 即时反馈`
+  });
+}
+
+async function makeModuleSession(bankId, chapterId, count = 20) {
+  const chapter = findChapter(bankId, chapterId);
+  if (!chapter) throw new Error("请选择一个模块");
+  const questions = await loadChapter(bankId, chapterId);
+  const chosen = shuffle(questions).slice(0, Math.min(count, questions.length));
+  if (!chosen.length) throw new Error("该模块暂无可用题目");
+  return createSession(chosen, {
+    mode: "module",
+    title: chapter.name,
+    subtitle: `${chapter.part} · ${chosen.length} 题`
+  });
+}
+
+async function makeWrongPaper(size, ratio) {
+  const activeWrong = shuffle(Object.values(store.wrong));
+  if (!activeWrong.length) throw new Error("错题本还是空的，先做几道题吧");
+
+  const wrongRatio = ratio === "half" ? 0.5 : ratio === "only" ? 1 : 0.7;
+  const targetWrong = Math.min(activeWrong.length, Math.max(1, Math.round(size * wrongRatio)));
+  const targetRelated = ratio === "only" ? 0 : Math.max(0, size - targetWrong);
+  const chosenWrong = activeWrong.slice(0, targetWrong);
+
+  let related = [];
+  if (targetRelated > 0) {
+    const grouped = new Map();
+    for (const question of chosenWrong) {
+      const key = `${question.bankId}:${question.chapterId}`;
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key).push(question);
+    }
+    const activeIds = new Set(Object.keys(store.wrong));
+    const chapterLoads = [];
+    for (const key of grouped.keys()) {
+      const [bankId, chapterId] = key.split(":");
+      chapterLoads.push(loadChapter(bankId, chapterId));
+    }
+    const loaded = (await Promise.all(chapterLoads)).flat();
+    related = shuffle([...new Map(loaded.filter((q) => !activeIds.has(q.id)).map((q) => [q.id, q])).values()]);
+  }
+
+  const chosenRelated = related.slice(0, targetRelated);
+  let questions = [...chosenWrong, ...chosenRelated];
+
+  if (questions.length < Math.min(size, activeWrong.length + related.length)) {
+    const usedIds = new Set(questions.map((q) => q.id));
+    const extraWrong = activeWrong.filter((q) => !usedIds.has(q.id));
+    questions.push(...extraWrong.slice(0, size - questions.length));
+  }
+
+  questions = shuffle([...new Map(questions.map((q) => [q.id, q])).values()]).slice(0, size);
+  return createSession(questions, {
+    mode: "paper",
+    title: "错题专项卷",
+    subtitle:
+      ratio === "only"
+        ? `纯错题 · ${chosenWrong.length} 道`
+        : `${chosenWrong.length} 道错题 + ${Math.max(0, questions.length - chosenWrong.length)} 道同类巩固`,
+    paperRatio: ratio
+  });
+}
+
+function createSession(questions, meta) {
+  return {
+    id: `s-${Date.now()}`,
+    ...meta,
+    questions,
+    index: 0,
+    answers: {},
+    startedAt: Date.now()
+  };
+}
+
+function currentQuestion() {
+  return state.session?.questions[state.session.index] || null;
+}
+
+function currentAnswer() {
+  const question = currentQuestion();
+  return question ? state.session?.answers[question.id] : null;
+}
+
+function questionTypeLabel(type) {
+  if (type === "multi") return "多选题";
+  if (type === "judge") return "判断题";
+  return "单选题";
+}
+
+function answerText(keys) {
+  return [...(keys || [])].sort().join("、") || "暂无";
+}
+
+function sameAnswer(left, right) {
+  const a = [...left].sort().join("");
+  const b = [...right].sort().join("");
+  return a === b;
+}
+
+function recordAttempt(question, selected, correct) {
+  const now = Date.now();
+  const day = todayKey(new Date(now));
+  const stats = store.stats;
+  stats.answered += 1;
+  stats.correct += correct ? 1 : 0;
+  if (!stats.days[day]) stats.days[day] = { answered: 0, correct: 0 };
+  stats.days[day].answered += 1;
+  stats.days[day].correct += correct ? 1 : 0;
+  if (!stats.banks[question.bankId]) stats.banks[question.bankId] = { answered: 0, correct: 0 };
+  stats.banks[question.bankId].answered += 1;
+  stats.banks[question.bankId].correct += correct ? 1 : 0;
+
+  let removedFromWrong = false;
+  if (correct) {
+    const existing = store.wrong[question.id];
+    if (existing && (state.session.mode === "wrong" || state.session.mode === "paper")) {
+      existing.streak = (existing.streak || 0) + 1;
+      existing.lastAt = now;
+      if (existing.streak >= 2) {
+        delete store.wrong[question.id];
+        removedFromWrong = true;
+      }
+    }
+  } else {
+    const existing = store.wrong[question.id];
+    store.wrong[question.id] = {
+      ...question,
+      wrongCount: (existing?.wrongCount || 0) + 1,
+      streak: 0,
+      lastChoice: selected,
+      lastAt: now
+    };
+  }
+  return { removedFromWrong };
+}
+
+function persistSession() {
+  store.currentSession = state.session;
+  saveStore();
+}
+
+function submitAnswer(selected) {
+  const question = currentQuestion();
+  if (!question || currentAnswer()) return;
+  const normalized = [...new Set(selected)].filter(Boolean).sort();
+  if (!normalized.length) return;
+  const correct = sameAnswer(normalized, question.answer);
+  state.session.answers[question.id] = {
+    selected: normalized,
+    correct,
+    at: Date.now()
+  };
+  const outcome = recordAttempt(question, normalized, correct);
+  state.multiSelected = [];
+  persistSession();
+  render();
+  if (outcome.removedFromWrong) {
+    showToast("已连续答对 2 次，这道题已移出错题本");
+  }
+}
+
+function nextQuestion() {
+  if (!state.session) return;
+  if (state.session.index < state.session.questions.length - 1) {
+    state.session.index += 1;
+    state.multiSelected = [];
+    persistSession();
+    render();
+  } else {
+    finishSession();
+  }
+}
+
+function finishSession() {
+  const session = state.session;
+  if (!session) return;
+  const answers = Object.values(session.answers);
+  const correct = answers.filter((answer) => answer.correct).length;
+  const duration = Math.max(1, Math.round((Date.now() - session.startedAt) / 1000));
+  const wrongQuestions = session.questions.filter((question) => {
+    const answer = session.answers[question.id];
+    return answer && !answer.correct;
+  });
+  state.result = {
+    title: session.title,
+    mode: session.mode,
+    total: session.questions.length,
+    answered: answers.length,
+    correct,
+    duration,
+    wrongQuestions,
+    questions: session.questions,
+    answers: session.answers
+  };
+  store.history.unshift({
+    id: session.id,
+    title: session.title,
+    mode: session.mode,
+    total: session.questions.length,
+    correct,
+    duration,
+    at: Date.now()
+  });
+  store.history = store.history.slice(0, 40);
+  store.currentSession = null;
+  state.session = null;
+  saveStore();
+  state.view = "result";
+  render();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function showToast(message) {
+  const root = document.querySelector("#toastRoot");
+  if (!root) return;
+  const element = document.createElement("div");
+  element.className = "toast";
+  element.textContent = message;
+  root.append(element);
+  setTimeout(() => element.remove(), 2800);
+}
+
+async function runWithButton(button, task) {
+  if (button) {
+    button.disabled = true;
+    button.dataset.originalText = button.textContent;
+    button.textContent = "正在准备…";
+  }
+  try {
+    await task();
+  } catch (error) {
+    showToast(error?.message || "操作失败，请稍后再试");
+  } finally {
+    if (button?.isConnected) {
+      button.disabled = false;
+      button.textContent = button.dataset.originalText || "继续";
+    }
+  }
+}
+
+function statAccuracy(answered, correct) {
+  return answered ? Math.round((correct / answered) * 100) : 0;
+}
+
+function renderTopbar() {
+  const titles = {
+    home: "随机、模块与错题专项练习",
+    wrong: "错题会自动保存在本机",
+    paper: "用错题生成同类巩固卷",
+    data: "学习记录与正确率",
+    practice: state.session?.title || "练习",
+    result: "本次练习结果",
+    module: "选择一个章节模块"
+  };
+  const canGoBack = state.view === "practice" || state.view === "result";
+  document.querySelector("#topbar").innerHTML = `
+    ${
+      canGoBack
+        ? `<button class="icon-button" data-action="leave-practice" aria-label="返回">${icon("chevronLeft", "large")}</button>`
+        : ""
+    }
+    <div class="brand">
+      <div class="brand-mark">上</div>
+      <div class="brand-copy">
+        <strong>${escapeHtml(state.view === "practice" ? "正在练习" : "上岸刷题")}</strong>
+        <small>${escapeHtml(titles[state.view] || "")}</small>
+      </div>
+    </div>
+  `;
+}
+
+function renderBottomNav() {
+  const nav = document.querySelector("#bottomNav");
+  const hide = state.view === "practice" || state.view === "result";
+  nav.classList.toggle("hidden", hide);
+  if (hide) return;
+  const wrongCount = Object.keys(store.wrong).length;
+  const activeMap = {
+    home: "home",
+    wrong: "wrong",
+    paper: "paper",
+    data: "data"
+  };
+  const current = activeMap[state.view] || "home";
+  const items = [
+    { id: "home", label: "首页", icon: "home" },
+    { id: "wrong", label: "错题本", icon: "notebookPen", badge: wrongCount },
+    { id: "paper", label: "专项卷", icon: "fileCheck" },
+    { id: "data", label: "数据", icon: "chart" }
+  ];
+  nav.innerHTML = items
+    .map(
+      (item) => `
+        <button class="nav-item ${current === item.id ? "is-active" : ""}" data-action="navigate" data-view="${item.id}">
+          ${icon(item.icon)}
+          <span>${item.label}${item.badge ? `<span class="nav-badge">${item.badge > 99 ? "99+" : item.badge}</span>` : ""}</span>
+        </button>
+      `
+    )
+    .join("");
+}
+
+function renderHome() {
+  const today = store.stats.days[todayKey()] || { answered: 0, correct: 0 };
+  const todayAccuracy = statAccuracy(today.answered, today.correct);
+  const overallAccuracy = statAccuracy(store.stats.answered, store.stats.correct);
+  const resume = store.currentSession;
+  return `
+    <section class="hero-band">
+      <div class="hero-top">
+        <div>
+          <p class="eyebrow">今日练习</p>
+          <h1>${today.answered ? `完成 ${today.answered} 题，继续保持` : "从一道题开始，稳步积累"}</h1>
+          <p>${today.answered ? `今日正确率 ${todayAccuracy}% · 累计正确率 ${overallAccuracy}%` : "随机练、按章节练，错题会自动进入专项卷。"}</p>
+        </div>
+        <div class="hero-stat">
+          <strong>${today.answered}</strong>
+          <span>今日题量</span>
+        </div>
+      </div>
+      <div class="hero-actions">
+        <button class="button ghost-light" data-action="open-setup" data-kind="random">
+          ${icon("shuffle", "small")}开始随机练
+        </button>
+        <button class="button ghost-light" data-action="open-setup" data-kind="module">
+          ${icon("layers", "small")}按模块练
+        </button>
+      </div>
+    </section>
+
+    ${
+      resume
+        ? `
+          <button class="resume-strip" data-action="resume-session">
+            <span class="mode-icon">${icon("play", "small")}</span>
+            <span class="resume-copy">
+              <strong>继续：${escapeHtml(resume.title)}</strong>
+              <span>第 ${resume.index + 1} / ${resume.questions.length} 题</span>
+            </span>
+            ${icon("chevronRight", "small")}
+          </button>
+        `
+        : ""
+    }
+
+    <section class="section">
+      <div class="section-heading"><h2>练习方式</h2></div>
+      <div class="mode-grid">
+        <button class="mode-card" data-action="open-setup" data-kind="random">
+          <span class="mode-icon">${icon("shuffle")}</span>
+          <strong>随机练</strong>
+          <span>三库混合或指定题库</span>
+        </button>
+        <button class="mode-card" data-action="open-setup" data-kind="module">
+          <span class="mode-icon">${icon("layers")}</span>
+          <strong>按模块练</strong>
+          <span>按章节筛选薄弱点</span>
+        </button>
+        <button class="mode-card" data-action="open-setup" data-kind="paper">
+          <span class="mode-icon">${icon("fileCheck")}</span>
+          <strong>错题专项卷</strong>
+          <span>错题搭配同类巩固题</span>
+        </button>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-heading">
+        <h2>题库</h2>
+        <span style="color:var(--muted);font-size:12px">共 ${state.catalog.banks.reduce((sum, bank) => sum + bank.count, 0)} 题</span>
+      </div>
+      <div class="list-panel">
+        ${state.catalog.banks
+          .map((bank) => {
+            const bankStat = store.stats.banks[bank.id] || { answered: 0, correct: 0 };
+            const accuracy = statAccuracy(bankStat.answered, bankStat.correct);
+            return `
+              <button class="bank-row" data-action="open-setup" data-kind="module" data-bank="${bank.id}">
+                <span class="bank-swatch ${bank.id}"></span>
+                <span class="row-main">
+                  <strong>${escapeHtml(bank.name)}</strong>
+                  <span>${bank.parts.length} 个部分 · ${allChapters(bank).length} 个章节 · 已练 ${bankStat.answered} 题</span>
+                  <span class="progress-line"><span style="width:${bankStat.answered ? Math.min(100, accuracy || 2) : 0}%"></span></span>
+                </span>
+                <span class="row-side">
+                  <span><strong>${bank.count.toLocaleString()}</strong> 题</span>
+                  ${icon("chevronRight", "small")}
+                </span>
+              </button>
+            `;
+          })
+          .join("")}
+      </div>
+    </section>
+  `;
+}
+
+function renderWrong() {
+  const entries = Object.values(store.wrong)
+    .filter((entry) => state.wrongFilter === "all" || entry.bankId === state.wrongFilter)
+    .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
+  const shown = entries.slice(0, state.wrongLimit);
+  const total = Object.keys(store.wrong).length;
+  const chapters = new Set(Object.values(store.wrong).map((entry) => entry.chapterId)).size;
+  const solid = Object.values(store.wrong).filter((entry) => (entry.streak || 0) >= 1).length;
+  return `
+    <section class="page-intro">
+      <h1>错题本</h1>
+      <p>答错会自动收录；在错题重练或专项卷中连续答对 2 次，自动移出。</p>
+    </section>
+    <section class="summary-band">
+      <div class="summary-metric"><strong>${total}</strong><span>待巩固错题</span></div>
+      <div class="summary-metric"><strong>${chapters}</strong><span>涉及章节</span></div>
+      <div class="summary-metric"><strong>${solid}</strong><span>已答对 1 次</span></div>
+    </section>
+    <section class="section">
+      <div class="action-strip">
+        <span class="mode-icon">${icon("fileCheck")}</span>
+        <span class="action-strip-copy">
+          <strong>把错题变成一份专项卷</strong>
+          <span>按薄弱章节补充同类题，练完再看结果</span>
+        </span>
+        <button class="button compact" data-action="open-setup" data-kind="paper" ${total ? "" : "disabled"}>生成</button>
+      </div>
+    </section>
+    <section class="section">
+      <div class="section-heading"><h2>筛选题库</h2></div>
+      <div class="chip-row">
+        <button class="chip ${state.wrongFilter === "all" ? "is-active" : ""}" data-action="wrong-filter" data-filter="all">全部</button>
+        ${state.catalog.banks
+          .map(
+            (bank) =>
+              `<button class="chip ${state.wrongFilter === bank.id ? "is-active" : ""}" data-action="wrong-filter" data-filter="${bank.id}">${escapeHtml(bank.shortName)}</button>`
+          )
+          .join("")}
+      </div>
+    </section>
+    ${
+      entries.length
+        ? `
+          <section class="section">
+            <div class="list-panel">
+              ${shown
+                .map((question) => {
+                  const bank = findBank(question.bankId);
+                  return `
+                    <div class="wrong-row">
+                      <div class="wrong-main">
+                        <p>${escapeHtml(question.stem)}</p>
+                        <span>${escapeHtml(bank?.shortName || question.bankId)} · ${escapeHtml(question.chapter)} · 错 ${question.wrongCount || 1} 次</span>
+                      </div>
+                      <button class="row-remove" data-action="remove-wrong" data-id="${question.id}" aria-label="移出错题本">${icon("trash", "small")}</button>
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+            ${
+              entries.length > shown.length
+                ? `<button class="button secondary full" style="margin-top:12px" data-action="more-wrong">再显示 ${Math.min(30, entries.length - shown.length)} 道</button>`
+                : ""
+            }
+          </section>
+        `
+        : `
+          <div class="empty-state">
+            <div class="empty-icon">${icon("notebookPen", "large")}</div>
+            <h2>这里还没有错题</h2>
+            <p>开始练习后，做错的题会自动保存；在专项卷里连续答对两次即可移出。</p>
+            <button class="button" data-action="open-setup" data-kind="random">${icon("shuffle", "small")}开始练习</button>
+          </div>
+        `
+    }
+  `;
+}
+
+function renderPaperPage() {
+  const wrong = Object.values(store.wrong);
+  const chapters = new Set(wrong.map((entry) => entry.chapterId)).size;
+  const recentPapers = store.history.filter((item) => item.mode === "paper").slice(0, 5);
+  return `
+    <section class="page-intro">
+      <h1>错题专项卷</h1>
+      <p>围绕当前错题所在章节，搭配同类巩固题生成一份可立即作答的练习卷。</p>
+    </section>
+    <section class="summary-band">
+      <div class="summary-metric"><strong>${wrong.length}</strong><span>可用错题</span></div>
+      <div class="summary-metric"><strong>${chapters}</strong><span>薄弱章节</span></div>
+      <div class="summary-metric"><strong>${recentPapers.length}</strong><span>近期专项卷</span></div>
+    </section>
+    <section class="section">
+      <div class="action-strip">
+        <span class="mode-icon">${icon("fileCheck")}</span>
+        <span class="action-strip-copy">
+          <strong>${wrong.length ? "生成新的专项卷" : "先积累一些错题"}</strong>
+          <span>${wrong.length ? "支持纯错题或错题 + 同类题混合" : "完成随机练或章节练后即可生成"}</span>
+        </span>
+        <button class="button compact" data-action="open-setup" data-kind="paper" ${wrong.length ? "" : "disabled"}>开始</button>
+      </div>
+    </section>
+    <section class="section">
+      <div class="section-heading"><h2>组卷方式</h2></div>
+      <div class="metric-list">
+        <div class="metric-row">
+          <span class="mode-icon">${icon("target", "small")}</span>
+          <div class="row-main"><strong>错题为主 · 7:3</strong><span>约 70% 原错题，30% 同章节相关题</span></div>
+        </div>
+        <div class="metric-row">
+          <span class="mode-icon">${icon("layers", "small")}</span>
+          <div class="row-main"><strong>对半巩固 · 5:5</strong><span>错题与同类新题各占一半，适合查漏补缺</span></div>
+        </div>
+        <div class="metric-row">
+          <span class="mode-icon">${icon("rotateCcw", "small")}</span>
+          <div class="row-main"><strong>纯错题重练</strong><span>只练当前错题，连续答对两次自动移出</span></div>
+        </div>
+      </div>
+    </section>
+    ${
+      recentPapers.length
+        ? `
+          <section class="section">
+            <div class="section-heading"><h2>最近专项卷</h2></div>
+            <div class="list-panel">
+              ${recentPapers
+                .map(
+                  (item) => `
+                    <div class="history-row">
+                      <span class="mode-icon">${icon("fileCheck", "small")}</span>
+                      <div class="row-main"><strong>${escapeHtml(item.title)}</strong><span>${new Date(item.at).toLocaleDateString("zh-CN")} · ${item.total} 题</span></div>
+                      <div class="row-side"><strong>${statAccuracy(item.total, item.correct)}%</strong></div>
+                    </div>
+                  `
+                )
+                .join("")}
+            </div>
+          </section>
+        `
+        : ""
+    }
+  `;
+}
+
+function renderData() {
+  const days = [];
+  const now = new Date();
+  for (let i = 6; i >= 0; i -= 1) {
+    const date = new Date(now);
+    date.setDate(now.getDate() - i);
+    const key = todayKey(date);
+    const value = store.stats.days[key] || { answered: 0, correct: 0 };
+    days.push({
+      key,
+      label: ["日", "一", "二", "三", "四", "五", "六"][date.getDay()],
+      ...value
+    });
+  }
+  const maxCount = Math.max(1, ...days.map((day) => day.answered));
+  const accuracy = statAccuracy(store.stats.answered, store.stats.correct);
+  const today = days[days.length - 1];
+  const recent = store.history.slice(0, 10);
+  return `
+    <section class="page-intro">
+      <h1>学习数据</h1>
+      <p>所有记录保存在当前设备，不会上传到外部服务器。</p>
+    </section>
+    <section class="summary-band">
+      <div class="summary-metric"><strong>${store.stats.answered}</strong><span>累计作答</span></div>
+      <div class="summary-metric"><strong>${accuracy}%</strong><span>累计正确率</span></div>
+      <div class="summary-metric"><strong>${today.answered}</strong><span>今日作答</span></div>
+    </section>
+    <section class="section">
+      <div class="section-heading"><h2>近 7 天题量</h2></div>
+      <div class="chart">
+        <div class="chart-bars">
+          ${days
+            .map((day) => {
+              const height = day.answered ? Math.max(8, Math.round((day.answered / maxCount) * 94)) : 4;
+              return `
+                <div class="chart-col" title="${day.key}：${day.answered} 题">
+                  <div class="chart-bar" style="height:${height}px;opacity:${day.answered ? 1 : 0.22}"></div>
+                  <small>${day.label}</small>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>
+      </div>
+    </section>
+    <section class="section">
+      <div class="section-heading"><h2>各题库表现</h2></div>
+      <div class="metric-list">
+        ${state.catalog.banks
+          .map((bank) => {
+            const item = store.stats.banks[bank.id] || { answered: 0, correct: 0 };
+            return `
+              <div class="metric-row">
+                <span class="bank-swatch ${bank.id}" style="height:34px"></span>
+                <div class="row-main">
+                  <strong>${escapeHtml(bank.shortName)}</strong>
+                  <span>已答 ${item.answered} 题 · 正确 ${item.correct} 题</span>
+                </div>
+                <span class="metric-number">${statAccuracy(item.answered, item.correct)}%</span>
+              </div>
+            `;
+          })
+          .join("")}
+      </div>
+    </section>
+    <section class="section">
+      <div class="section-heading"><h2>最近练习</h2></div>
+      ${
+        recent.length
+          ? `
+            <div class="list-panel">
+              ${recent
+                .map(
+                  (item) => `
+                    <div class="history-row">
+                      <span class="mode-icon">${icon(item.mode === "paper" ? "fileCheck" : item.mode === "module" ? "layers" : "shuffle", "small")}</span>
+                      <div class="row-main">
+                        <strong>${escapeHtml(item.title)}</strong>
+                        <span>${new Date(item.at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} · ${item.total} 题</span>
+                      </div>
+                      <div class="row-side"><strong>${statAccuracy(item.total, item.correct)}%</strong></div>
+                    </div>
+                  `
+                )
+                .join("")}
+            </div>
+          `
+          : `<div class="action-strip"><div class="row-main"><strong>还没有练习记录</strong><span>完成第一组题后，这里会显示正确率和历史。</span></div></div>`
+      }
+    </section>
+  `;
+}
+
+function renderPractice() {
+  const session = state.session;
+  const question = currentQuestion();
+  if (!session || !question) {
+    state.view = "home";
+    return renderHome();
+  }
+  const answer = currentAnswer();
+  const submitted = Boolean(answer);
+  const selected = submitted ? answer.selected : state.multiSelected;
+  const progress = Math.round(((session.index + (submitted ? 1 : 0.25)) / session.questions.length) * 100);
+  const correctKeys = new Set(question.answer || []);
+  const selectedKeys = new Set(selected);
+  const bank = findBank(question.bankId);
+  const options = question.options?.length
+    ? question.options
+    : question.type === "judge"
+      ? [
+          { key: "A", text: "正确" },
+          { key: "B", text: "错误" }
+        ]
+      : [];
+  const isLast = session.index === session.questions.length - 1;
+
+  return `
+    <div class="practice-wrap">
+      <div class="practice-progress">
+        <div class="progress-track"><span style="width:${Math.min(100, progress)}%"></span></div>
+        <strong>${session.index + 1} / ${session.questions.length}</strong>
+      </div>
+      <article class="question-card">
+        <div class="question-meta">
+          <span class="type-pill ${question.type}">${questionTypeLabel(question.type)}</span>
+          <span>${escapeHtml(bank?.shortName || "")}</span>
+          <span>${escapeHtml(question.chapter || "")}</span>
+          ${question.source ? `<span>${escapeHtml(question.source)}</span>` : ""}
+        </div>
+        <h1 class="question-stem">${escapeHtml(question.stem)}</h1>
+        <div class="option-list">
+          ${options
+            .map((option) => {
+              const isSelected = selectedKeys.has(option.key);
+              let statusClass = "";
+              if (submitted) {
+                if (correctKeys.has(option.key)) statusClass = "is-correct";
+                else if (selectedKeys.has(option.key)) statusClass = "is-wrong";
+              } else if (isSelected) {
+                statusClass = "is-selected";
+              }
+              return `
+                <button class="option-button ${statusClass}" data-action="choose-option" data-key="${option.key}" ${submitted ? "disabled" : ""}>
+                  <span class="option-key">${escapeHtml(option.key)}</span>
+                  <span class="option-text">${escapeHtml(option.text || "（选项文字未识别）")}</span>
+                </button>
+              `;
+            })
+            .join("")}
+        </div>
+        ${
+          !submitted && question.type === "multi"
+            ? `<button class="button full" style="margin-top:12px" data-action="submit-multi" ${selected.length ? "" : "disabled"}>${icon("check", "small")}确认答案</button>`
+            : ""
+        }
+        ${
+          submitted
+            ? `
+              <div class="feedback-panel ${answer.correct ? "" : "is-wrong"}">
+                <div class="feedback-title">
+                  ${icon(answer.correct ? "checkCircle" : "xCircle", "small")}
+                  <span>${answer.correct ? "回答正确" : `回答错误，你选了 ${escapeHtml(answerText(answer.selected))}`}</span>
+                </div>
+                <div class="feedback-answer">正确答案：${escapeHtml(answerText(question.answer))}${question.type === "multi" ? "（多选题）" : ""}</div>
+                <p class="feedback-explanation">${escapeHtml(question.explanation || "本题解析暂未完整识别，可结合原书页码复核。")}</p>
+                <div class="feedback-source">原书第 ${question.page || "—"} 页 · 第 ${question.sourceNo || "—"} 题</div>
+              </div>
+            `
+            : ""
+        }
+      </article>
+      <div class="practice-actions">
+        ${
+          submitted
+            ? `<button class="button" data-action="next-question">${isLast ? "查看本次结果" : "下一题"} ${icon("arrowRight", "small")}</button>`
+            : `<button class="button secondary" data-action="leave-practice">暂存并返回</button>`
+        }
+      </div>
+    </div>
+  `;
+}
+
+function formatDuration(seconds) {
+  if (seconds < 60) return `${seconds} 秒`;
+  return `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
+}
+
+function renderResult() {
+  const result = state.result;
+  if (!result) {
+    state.view = "home";
+    return renderHome();
+  }
+  const accuracy = statAccuracy(result.answered, result.correct);
+  return `
+    <section class="result-band">
+      <div class="result-mark">${icon(accuracy >= 70 ? "checkCircle" : "target", "large")}</div>
+      <h1>${accuracy}% 正确率</h1>
+      <p>${escapeHtml(result.title)} · ${formatDuration(result.duration)}</p>
+    </section>
+    <div class="result-grid">
+      <div class="result-tile"><strong>${result.total}</strong><span>总题数</span></div>
+      <div class="result-tile"><strong>${result.correct}</strong><span>答对</span></div>
+      <div class="result-tile"><strong>${result.wrongQuestions.length}</strong><span>答错</span></div>
+    </div>
+    <div class="practice-actions">
+      ${
+        result.wrongQuestions.length
+          ? `<button class="button" data-action="retry-result-wrong">${icon("rotateCcw", "small")}重做错题</button>`
+          : ""
+      }
+      <button class="button secondary" data-action="go-home">${icon("home", "small")}返回首页</button>
+    </div>
+    ${
+      result.wrongQuestions.length
+        ? `
+          <section class="section">
+            <div class="section-heading"><h2>本次错题</h2></div>
+            <div class="list-panel">
+              ${result.wrongQuestions
+                .map((question) => {
+                  const answer = result.answers[question.id];
+                  return `
+                    <div class="wrong-row">
+                      <div class="wrong-main">
+                        <p>${escapeHtml(question.stem)}</p>
+                        <span>你的答案 ${escapeHtml(answerText(answer?.selected))} · 正确答案 ${escapeHtml(answerText(question.answer))}</span>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+          </section>
+        `
+        : `
+          <div class="empty-state">
+            <div class="empty-icon">${icon("checkCircle", "large")}</div>
+            <h2>这一组全部答对</h2>
+            <p>可以换一个章节，或增加题量继续巩固。</p>
+          </div>
+        `
+    }
+  `;
+}
+
+function renderOverlay() {
+  const root = document.querySelector("#overlayRoot");
+  if (!state.overlay) {
+    root.innerHTML = "";
+    document.body.style.overflow = "";
+    return;
+  }
+  document.body.style.overflow = "hidden";
+  let title = "";
+  let body = "";
+  let foot = "";
+
+  if (state.overlay === "random") {
+    title = "随机练习";
+    body = `
+      <div class="form-block">
+        <p class="form-label">选择题库</p>
+        <div class="chip-row">
+          <button class="chip ${state.setup.randomBank === "all" ? "is-active" : ""}" data-action="set-random-bank" data-value="all">三库混合</button>
+          ${state.catalog.banks
+            .map(
+              (bank) =>
+                `<button class="chip ${state.setup.randomBank === bank.id ? "is-active" : ""}" data-action="set-random-bank" data-value="${bank.id}">${escapeHtml(bank.shortName)}</button>`
+            )
+            .join("")}
+        </div>
+      </div>
+      <div class="form-block">
+        <p class="form-label">题目数量</p>
+        <div class="chip-row">
+          ${[10, 20, 30, 50]
+            .map(
+              (count) =>
+                `<button class="chip ${state.setup.count === count ? "is-active" : ""}" data-action="set-count" data-value="${count}">${count} 题</button>`
+            )
+            .join("")}
+        </div>
+      </div>
+    `;
+    foot = `<button class="button full" data-action="start-random">${icon("play", "small")}开始练习</button>`;
+  }
+
+  if (state.overlay === "module") {
+    title = "按模块练习";
+    const bank = findBank(state.setup.moduleBank) || state.catalog.banks[0];
+    const chapters = allChapters(bank);
+    body = `
+      <div class="form-block">
+        <p class="form-label">选择题库</p>
+        <div class="chip-row">
+          ${state.catalog.banks
+            .map(
+              (item) =>
+                `<button class="chip ${item.id === state.setup.moduleBank ? "is-active" : ""}" data-action="set-module-bank" data-value="${item.id}">${escapeHtml(item.shortName)}</button>`
+            )
+            .join("")}
+        </div>
+      </div>
+      <div class="form-block">
+        <p class="form-label">搜索章节</p>
+        <input id="moduleSearch" class="search-input" type="search" placeholder="输入章节名称，例如：学习动机" autocomplete="off" />
+        <div class="module-list" id="moduleList">
+          ${bank.parts
+            .map(
+              (part) => `
+                <div class="part-title">${escapeHtml(part.name)}</div>
+                ${part.chapters
+                  .map(
+                    (chapter) => `
+                      <button class="module-row ${state.setup.moduleId === chapter.id ? "is-selected" : ""}" data-action="set-module" data-value="${chapter.id}" data-search="${escapeHtml(`${part.name} ${chapter.name}`.toLowerCase())}">
+                        <span class="module-radio"></span>
+                        <span class="row-main"><strong>${escapeHtml(chapter.name)}</strong><span>单选 ${chapter.types.single} · 多选 ${chapter.types.multi} · 判断 ${chapter.types.judge}</span></span>
+                        <span class="row-side">${chapter.count} 题</span>
+                      </button>
+                    `
+                  )
+                  .join("")}
+              `
+            )
+            .join("")}
+        </div>
+      </div>
+    `;
+    foot = `<button class="button full" data-action="start-module" ${state.setup.moduleId ? "" : "disabled"}>${icon("play", "small")}开始章节练习</button>`;
+  }
+
+  if (state.overlay === "paper") {
+    const wrongCount = Object.keys(store.wrong).length;
+    title = "生成错题专项卷";
+    body = `
+      <div class="action-strip">
+        <span class="mode-icon">${icon("notebookPen", "small")}</span>
+        <span class="action-strip-copy">
+          <strong>当前有 ${wrongCount} 道待巩固错题</strong>
+          <span>同类巩固题只从错题涉及的章节中抽取</span>
+        </span>
+      </div>
+      <div class="form-block">
+        <p class="form-label">试卷题量</p>
+        <div class="chip-row">
+          ${[15, 20, 30, 50]
+            .map(
+              (count) =>
+                `<button class="chip ${state.setup.paperSize === count ? "is-active" : ""}" data-action="set-paper-size" data-value="${count}">${count} 题</button>`
+            )
+            .join("")}
+        </div>
+      </div>
+      <div class="form-block">
+        <p class="form-label">组卷比例</p>
+        <div class="chip-row">
+          <button class="chip ${state.setup.ratio === "focus" ? "is-active" : ""}" data-action="set-ratio" data-value="focus">错题为主 7:3</button>
+          <button class="chip ${state.setup.ratio === "half" ? "is-active" : ""}" data-action="set-ratio" data-value="half">对半巩固 5:5</button>
+          <button class="chip ${state.setup.ratio === "only" ? "is-active" : ""}" data-action="set-ratio" data-value="only">纯错题重练</button>
+        </div>
+      </div>
+    `;
+    foot = `<button class="button full" data-action="start-paper" ${wrongCount ? "" : "disabled"}>${icon("fileCheck", "small")}生成并开始</button>`;
+  }
+
+  root.innerHTML = `
+    <div class="sheet-backdrop" id="sheetBackdrop">
+      <section class="bottom-sheet" role="dialog" aria-modal="true" aria-label="${title}">
+        <header class="sheet-head">
+          <h2>${title}</h2>
+          <button class="icon-button" data-action="close-overlay" aria-label="关闭">${icon("x")}</button>
+        </header>
+        <div class="sheet-body">${body}</div>
+        <footer class="sheet-foot">${foot}</footer>
+      </section>
+    </div>
+  `;
+}
+
+function render() {
+  renderTopbar();
+  renderBottomNav();
+  const view = document.querySelector("#view");
+  if (!state.catalog) {
+    view.innerHTML = `<div class="loading-state"><div class="loading-mark"></div>正在加载题库…</div>`;
+    return;
+  }
+  const renderers = {
+    home: renderHome,
+    wrong: renderWrong,
+    paper: renderPaperPage,
+    data: renderData,
+    practice: renderPractice,
+    result: renderResult
+  };
+  view.innerHTML = (renderers[state.view] || renderHome)();
+  renderOverlay();
+}
+
+function setView(view) {
+  if (view === "practice" && !state.session) {
+    showToast("当前没有进行中的练习");
+    return;
+  }
+  state.view = view;
+  render();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function openSetup(kind, bankId) {
+  state.overlay = kind;
+  if (kind === "module" && bankId && findBank(bankId)) {
+    state.setup.moduleBank = bankId;
+    state.setup.moduleId = allChapters(findBank(bankId))[0]?.id || null;
+  }
+  if (kind === "module") {
+    const bank = findBank(state.setup.moduleBank) || state.catalog.banks[0];
+    if (!findChapter(bank.id, state.setup.moduleId)) {
+      state.setup.moduleId = allChapters(bank)[0]?.id || null;
+    }
+  }
+  renderOverlay();
+}
+
+function closeOverlay() {
+  state.overlay = null;
+  renderOverlay();
+}
+
+document.addEventListener("click", async (event) => {
+  if (event.target.id === "sheetBackdrop") {
+    closeOverlay();
+    return;
+  }
+  const target = event.target.closest("[data-action]");
+  if (!target) return;
+  const action = target.dataset.action;
+
+  if (action === "navigate") {
+    setView(target.dataset.view);
+  } else if (action === "open-setup") {
+    openSetup(target.dataset.kind, target.dataset.bank);
+  } else if (action === "close-overlay") {
+    closeOverlay();
+  } else if (action === "set-random-bank") {
+    state.setup.randomBank = target.dataset.value;
+    renderOverlay();
+  } else if (action === "set-count") {
+    state.setup.count = Number(target.dataset.value);
+    renderOverlay();
+  } else if (action === "set-module-bank") {
+    state.setup.moduleBank = target.dataset.value;
+    state.setup.moduleId = allChapters(findBank(state.setup.moduleBank))[0]?.id || null;
+    renderOverlay();
+  } else if (action === "set-module") {
+    state.setup.moduleId = target.dataset.value;
+    renderOverlay();
+  } else if (action === "set-paper-size") {
+    state.setup.paperSize = Number(target.dataset.value);
+    renderOverlay();
+  } else if (action === "set-ratio") {
+    state.setup.ratio = target.dataset.value;
+    renderOverlay();
+  } else if (action === "start-random") {
+    await runWithButton(target, async () => {
+      state.session = await makeRandomSession(state.setup.randomBank, state.setup.count);
+      closeOverlay();
+      persistSession();
+      setView("practice");
+    });
+  } else if (action === "start-module") {
+    await runWithButton(target, async () => {
+      state.session = await makeModuleSession(state.setup.moduleBank, state.setup.moduleId, 20);
+      closeOverlay();
+      persistSession();
+      setView("practice");
+    });
+  } else if (action === "start-paper") {
+    await runWithButton(target, async () => {
+      state.session = await makeWrongPaper(state.setup.paperSize, state.setup.ratio);
+      closeOverlay();
+      persistSession();
+      setView("practice");
+    });
+  } else if (action === "resume-session") {
+    if (!state.session) state.session = store.currentSession;
+    setView("practice");
+  } else if (action === "leave-practice") {
+    if (state.session) persistSession();
+    state.overlay = null;
+    state.view = "home";
+    render();
+    window.scrollTo({ top: 0 });
+  } else if (action === "go-home") {
+    state.result = null;
+    setView("home");
+  } else if (action === "choose-option") {
+    const key = target.dataset.key;
+    const question = currentQuestion();
+    if (!question || currentAnswer()) return;
+    if (question.type === "multi") {
+      state.multiSelected = state.multiSelected.includes(key)
+        ? state.multiSelected.filter((item) => item !== key)
+        : [...state.multiSelected, key];
+      renderPracticeOnly();
+    } else {
+      submitAnswer([key]);
+    }
+  } else if (action === "submit-multi") {
+    submitAnswer(state.multiSelected);
+  } else if (action === "next-question") {
+    nextQuestion();
+  } else if (action === "wrong-filter") {
+    state.wrongFilter = target.dataset.filter;
+    state.wrongLimit = 30;
+    render();
+  } else if (action === "remove-wrong") {
+    delete store.wrong[target.dataset.id];
+    saveStore();
+    render();
+    showToast("已移出错题本");
+  } else if (action === "more-wrong") {
+    state.wrongLimit += 30;
+    render();
+  } else if (action === "retry-result-wrong") {
+    const list = state.result?.wrongQuestions || [];
+    if (!list.length) return;
+    state.session = createSession(list, {
+      mode: "wrong",
+      title: "本次错题重练",
+      subtitle: `${list.length} 题 · 连对两次移出错题本`
+    });
+    state.result = null;
+    persistSession();
+    setView("practice");
+  }
+});
+
+function renderPracticeOnly() {
+  const view = document.querySelector("#view");
+  view.innerHTML = renderPractice();
+}
+
+document.addEventListener("input", (event) => {
+  if (event.target.id !== "moduleSearch") return;
+  const keyword = event.target.value.trim().toLowerCase();
+  document.querySelectorAll(".module-row").forEach((row) => {
+    row.classList.toggle("hidden", Boolean(keyword) && !row.dataset.search.includes(keyword));
+  });
+});
+
+async function boot() {
+  render();
+  try {
+    await loadCatalog();
+    if (state.session && !state.session.questions?.length) {
+      state.session = null;
+      store.currentSession = null;
+      saveStore();
+    }
+  } catch (error) {
+    document.querySelector("#view").innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon">${icon("xCircle", "large")}</div>
+        <h2>题库没有加载成功</h2>
+        <p>请确认整个文件夹一起打开，并通过本地网页服务访问。</p>
+        <button class="button" onclick="location.reload()">重新加载</button>
+      </div>
+    `;
+    return;
+  }
+  render();
+}
+
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}
+
+boot();
