@@ -1,0 +1,368 @@
+.admin-page {
+  background: var(--bg);
+}
+
+.admin-shell {
+  width: min(1180px, 100%);
+  min-height: 100vh;
+  margin: 0 auto;
+}
+
+.admin-topbar {
+  min-height: 64px;
+  padding: calc(10px + env(safe-area-inset-top)) 18px 10px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: rgba(243, 244, 238, 0.96);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.admin-topbar .brand {
+  flex: 1;
+}
+
+.admin-view {
+  padding: 22px 18px 50px;
+}
+
+.admin-login {
+  width: min(460px, 100%);
+  margin: 8vh auto 0;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.admin-login .mode-icon {
+  margin-bottom: 14px;
+}
+
+.admin-login h1 {
+  margin: 0;
+  font-size: 23px;
+}
+
+.admin-login p {
+  margin: 8px 0 18px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.admin-login label {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.admin-login .button {
+  width: 100%;
+  margin-top: 14px;
+}
+
+.admin-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.admin-head h1 {
+  margin: 0;
+  font-size: 25px;
+}
+
+.admin-head p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.admin-head-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-overview {
+  margin-top: 20px;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.admin-metric {
+  padding: 14px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.admin-metric strong {
+  display: block;
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+.admin-metric span {
+  display: block;
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.admin-toolbar {
+  margin-top: 22px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.admin-toolbar h2 {
+  margin: 0 auto 0 0;
+  font-size: 18px;
+}
+
+.admin-toolbar .search-input {
+  width: min(320px, 100%);
+}
+
+.admin-users {
+  margin-top: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.admin-user-row {
+  width: 100%;
+  padding: 13px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: minmax(150px, 1.4fr) repeat(4, minmax(78px, 0.65fr)) 24px;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.admin-user-row:last-child {
+  border-bottom: 0;
+}
+
+.admin-user-row:hover {
+  background: #f8faf7;
+}
+
+.admin-user-main strong,
+.admin-user-main span {
+  display: block;
+}
+
+.admin-user-main strong {
+  font-size: 14px;
+}
+
+.admin-user-main span {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.admin-user-cell {
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.admin-user-cell small {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.admin-empty {
+  padding: 36px 16px;
+  color: var(--muted);
+  text-align: center;
+  font-size: 13px;
+}
+
+.admin-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.admin-detail-head h1 {
+  margin: 0;
+  font-size: 23px;
+}
+
+.admin-profile-band {
+  padding: 18px;
+  border-radius: 8px;
+  color: #fff;
+  background: var(--primary);
+}
+
+.admin-profile-band h2 {
+  margin: 0;
+  font-size: 21px;
+}
+
+.admin-profile-band p {
+  margin: 5px 0 0;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 12px;
+}
+
+.admin-profile-stats {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.admin-profile-stats div {
+  padding: 11px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 8px;
+  text-align: center;
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.admin-profile-stats strong {
+  display: block;
+  font-size: 19px;
+}
+
+.admin-profile-stats span {
+  color: rgba(255, 255, 255, 0.74);
+  font-size: 10px;
+}
+
+.admin-section-title {
+  margin: 24px 0 10px;
+  font-size: 18px;
+}
+
+.admin-wrong-list {
+  display: grid;
+  gap: 10px;
+}
+
+.admin-wrong-card {
+  padding: 15px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.admin-wrong-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.admin-wrong-card h3 {
+  margin: 9px 0 0;
+  font-size: 15px;
+  line-height: 1.65;
+}
+
+.admin-options {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 12px;
+  color: #3d4744;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.admin-answer-line {
+  margin-top: 10px;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.admin-wrong-card details {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.admin-wrong-card details p {
+  margin: 8px 0 0;
+  color: #3d4744;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+.admin-history {
+  margin-top: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+@media (max-width: 900px) {
+  .admin-overview {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .admin-user-row {
+    grid-template-columns: minmax(130px, 1fr) repeat(2, minmax(68px, 0.55fr)) 18px;
+  }
+
+  .admin-user-row .admin-user-cell:nth-of-type(3),
+  .admin-user-row .admin-user-cell:nth-of-type(4) {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .admin-view {
+    padding: 16px 12px 40px;
+  }
+
+  .admin-overview {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .admin-user-row {
+    grid-template-columns: minmax(0, 1fr) 66px 18px;
+  }
+
+  .admin-user-row .admin-user-cell:nth-of-type(n + 2) {
+    display: none;
+  }
+
+  .admin-profile-stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .admin-options {
+    grid-template-columns: 1fr;
+  }
+}

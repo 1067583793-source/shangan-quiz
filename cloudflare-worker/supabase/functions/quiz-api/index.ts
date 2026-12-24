@@ -7,7 +7,7 @@ Deno.serve(async (request: Request) => {
       status: 204,
       headers: {
         "Access-Control-Allow-Origin": request.headers.get("Origin") || "*",
-        "Access-Control-Allow-Headers": "Authorization, Content-Type",
+        "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Admin-Token",
         "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS"
       }
     });

@@ -22,5 +22,13 @@ CREATE TABLE IF NOT EXISTS auth_attempts (
   reset_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS device_activity (
+  device_id TEXT PRIMARY KEY,
+  first_seen INTEGER NOT NULL,
+  last_seen INTEGER NOT NULL,
+  launches INTEGER NOT NULL DEFAULT 1
+);
+
 CREATE INDEX IF NOT EXISTS idx_users_login ON users(login COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_auth_attempts_reset ON auth_attempts(reset_at);
+CREATE INDEX IF NOT EXISTS idx_device_activity_last_seen ON device_activity(last_seen);

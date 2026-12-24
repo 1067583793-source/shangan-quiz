@@ -1,9 +1,12 @@
-const CACHE_VERSION = "shangan-quiz-v2";
+const CACHE_VERSION = "shangan-quiz-v3";
 const CORE_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
+  "./admin.html",
+  "./admin.css",
+  "./admin.js",
   "./manifest.webmanifest",
   "./icons/icon-192.png",
   "./icons/icon-512.png",

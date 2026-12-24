@@ -26,7 +26,7 @@ function corsHeaders(request, env) {
   const allowOrigin = allowed.includes(origin) ? origin : allowed[0] || "null";
   return {
     "Access-Control-Allow-Origin": allowOrigin,
-    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Admin-Token",
     "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin"
@@ -313,6 +313,174 @@ async function putState(request, env, user) {
   return json({ ok: true, version: baseVersion + 1, updatedAt: now });
 }
 
+function aggregateStateStats(state) {
+  const result = { answered: 0, correct: 0, devices: 0 };
+  for (const stats of Object.values(state?.statsByDevice || {})) {
+    result.answered += Number(stats?.answered || 0);
+    result.correct += Number(stats?.correct || 0);
+    result.devices += 1;
+  }
+  return result;
+}
+
+async function heartbeat(request, env) {
+  const body = await readJson(request);
+  const deviceId = String(body?.deviceId || "").trim();
+  if (!/^[a-zA-Z0-9_-]{8,80}$/.test(deviceId)) {
+    return json({ error: "设备标识不正确。" }, 400);
+  }
+  const now = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO device_activity (device_id, first_seen, last_seen, launches)
+     VALUES (?1, ?2, ?2, 1)
+     ON CONFLICT(device_id) DO UPDATE SET
+       last_seen = excluded.last_seen,
+       launches = launches + 1`
+  ).bind(deviceId, now).run();
+  return json({ ok: true });
+}
+
+function isAdmin(request, env) {
+  const expected = String(env.ADMIN_TOKEN || "").trim();
+  const supplied = String(request.headers.get("X-Admin-Token") || "").trim();
+  return Boolean(expected && supplied && constantTimeEqual(expected, supplied));
+}
+
+async function adminOverview(env) {
+  const now = Date.now();
+  const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
+  const thirtyDaysAgo = now - 30 * 24 * 60 * 60 * 1000;
+
+  const accounts = await env.DB.prepare(
+    `SELECT
+       COUNT(*) AS total,
+       COALESCE(SUM(CASE WHEN updated_at >= ?1 THEN 1 ELSE 0 END), 0) AS active7d,
+       COALESCE(SUM(CASE WHEN updated_at >= ?2 THEN 1 ELSE 0 END), 0) AS active30d
+     FROM user_states`
+  ).bind(sevenDaysAgo, thirtyDaysAgo).first();
+  const registrations = await env.DB.prepare(
+    `SELECT
+       COUNT(*) AS total,
+       COALESCE(SUM(CASE WHEN created_at >= ?1 THEN 1 ELSE 0 END), 0) AS new7d
+     FROM users`
+  ).bind(sevenDaysAgo).first();
+  const devices = await env.DB.prepare(
+    `SELECT
+       COUNT(*) AS total,
+       COALESCE(SUM(CASE WHEN last_seen >= ?1 THEN 1 ELSE 0 END), 0) AS active7d,
+       COALESCE(SUM(launches), 0) AS launches
+     FROM device_activity`
+  ).bind(sevenDaysAgo).first();
+
+  let answered = 0;
+  let correct = 0;
+  let wrong = 0;
+  try {
+    const statRow = await env.DB.prepare(
+      `SELECT
+         COALESCE(SUM(CAST(json_extract(item.value, '$.answered') AS INTEGER)), 0) AS answered,
+         COALESCE(SUM(CAST(json_extract(item.value, '$.correct') AS INTEGER)), 0) AS correct
+       FROM user_states AS state, json_each(state.state_json, '$.statsByDevice') AS item`
+    ).first();
+    answered = Number(statRow?.answered || 0);
+    correct = Number(statRow?.correct || 0);
+    const wrongRow = await env.DB.prepare(
+      `SELECT COUNT(*) AS count
+       FROM user_states AS state, json_each(state.state_json, '$.wrong') AS item`
+    ).first();
+    wrong = Number(wrongRow?.count || 0);
+  } catch {
+    const rows = await env.DB.prepare("SELECT state_json FROM user_states").all();
+    for (const row of rows.results || []) {
+      try {
+        const state = JSON.parse(row.state_json || "{}");
+        const stats = aggregateStateStats(state);
+        answered += stats.answered;
+        correct += stats.correct;
+        wrong += Object.keys(state.wrong || {}).length;
+      } catch {}
+    }
+  }
+
+  return json({
+    accounts: Number(accounts?.total || registrations?.total || 0),
+    activeAccounts7d: Number(accounts?.active7d || 0),
+    activeAccounts30d: Number(accounts?.active30d || 0),
+    newAccounts7d: Number(registrations?.new7d || 0),
+    devices: Number(devices?.total || 0),
+    activeDevices7d: Number(devices?.active7d || 0),
+    launches: Number(devices?.launches || 0),
+    answered,
+    correct,
+    wrong,
+    generatedAt: now
+  });
+}
+
+async function adminUsers(env) {
+  const rows = await env.DB.prepare(
+    `SELECT users.id, users.login, users.created_at,
+            states.updated_at, states.version, states.state_json
+     FROM users
+     LEFT JOIN user_states AS states ON states.user_id = users.id
+     ORDER BY COALESCE(states.updated_at, users.created_at) DESC
+     LIMIT 500`
+  ).all();
+
+  const users = [];
+  for (const row of rows.results || []) {
+    let state = {};
+    try {
+      state = JSON.parse(row.state_json || "{}");
+    } catch {}
+    const stats = aggregateStateStats(state);
+    users.push({
+      id: row.id,
+      login: row.login,
+      createdAt: row.created_at,
+      lastActiveAt: row.updated_at || row.created_at,
+      answered: stats.answered,
+      correct: stats.correct,
+      accuracy: stats.answered ? Math.round((stats.correct / stats.answered) * 100) : 0,
+      devices: stats.devices,
+      wrongCount: Object.keys(state.wrong || {}).length,
+      historyCount: Array.isArray(state.history) ? state.history.length : 0
+    });
+  }
+  return json({ users });
+}
+
+async function adminUserDetail(env, userId) {
+  const row = await env.DB.prepare(
+    `SELECT users.id, users.login, users.created_at,
+            states.updated_at, states.version, states.state_json
+     FROM users
+     LEFT JOIN user_states AS states ON states.user_id = users.id
+     WHERE users.id = ?1`
+  ).bind(userId).first();
+  if (!row) return json({ error: "账号不存在。" }, 404);
+
+  let state = {};
+  try {
+    state = JSON.parse(row.state_json || "{}");
+  } catch {}
+  const stats = aggregateStateStats(state);
+  return json({
+    user: {
+      id: row.id,
+      login: row.login,
+      createdAt: row.created_at,
+      lastActiveAt: row.updated_at || row.created_at,
+      answered: stats.answered,
+      correct: stats.correct,
+      accuracy: stats.answered ? Math.round((stats.correct / stats.answered) * 100) : 0,
+      devices: stats.devices
+    },
+    wrong: state.wrong || {},
+    history: Array.isArray(state.history) ? state.history.slice(0, 30) : []
+  });
+}
+
 async function handleRequest(request, env) {
   const url = new URL(request.url);
   if (request.method === "OPTIONS") return new Response(null, { status: 204 });
@@ -322,6 +490,23 @@ async function handleRequest(request, env) {
 
   if (url.pathname === "/api/register" && request.method === "POST") return register(request, env);
   if (url.pathname === "/api/login" && request.method === "POST") return login(request, env);
+  if (url.pathname === "/api/analytics/heartbeat" && request.method === "POST") {
+    return heartbeat(request, env);
+  }
+
+  if (url.pathname.startsWith("/api/admin/")) {
+    if (!isAdmin(request, env)) return json({ error: "管理员密钥不正确。" }, 401);
+    if (url.pathname === "/api/admin/overview" && request.method === "GET") {
+      return adminOverview(env);
+    }
+    if (url.pathname === "/api/admin/users" && request.method === "GET") {
+      return adminUsers(env);
+    }
+    const userMatch = url.pathname.match(/^\/api\/admin\/users\/([a-zA-Z0-9-]+)$/);
+    if (userMatch && request.method === "GET") {
+      return adminUserDetail(env, userMatch[1]);
+    }
+  }
 
   if (url.pathname === "/api/me" && request.method === "GET") {
     const user = await requireUser(request, env);

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#176b5b" />
+    <meta name="robots" content="noindex,nofollow" />
+    <title>上岸刷题 · 开发者后台</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./admin.css" />
+  </head>
+  <body class="admin-page">
+    <div class="admin-shell">
+      <header class="admin-topbar">
+        <div class="brand">
+          <div class="brand-mark">上</div>
+          <div class="brand-copy">
+            <strong>开发者后台</strong>
+            <small>账号、活跃与错题数据</small>
+          </div>
+        </div>
+        <div id="adminTopActions"></div>
+      </header>
+      <main id="adminView" class="admin-view"></main>
+    </div>
+    <div id="adminToast" class="toast-root"></div>
+    <script type="module" src="./admin.js"></script>
+  </body>
+</html>

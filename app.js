@@ -80,7 +80,8 @@ function defaultStore() {
     wrongTombstones: {},
     history: [],
     currentSession: null,
-    currentSessionUpdatedAt: 0
+    currentSessionUpdatedAt: 0,
+    lastHeartbeatAt: 0
   };
 }
 
@@ -98,7 +99,8 @@ function loadStore() {
       wrongTombstones: parsed.wrongTombstones || {},
       history: Array.isArray(parsed.history) ? parsed.history : [],
       currentSession: parsed.currentSession || null,
-      currentSessionUpdatedAt: parsed.currentSessionUpdatedAt || 0
+      currentSessionUpdatedAt: parsed.currentSessionUpdatedAt || 0,
+      lastHeartbeatAt: parsed.lastHeartbeatAt || 0
     };
   } catch {
     return defaultStore();
@@ -388,6 +390,19 @@ function scheduleCloudSync() {
   if (!state.auth?.token || !state.cloudConfig.apiBase) return;
   clearTimeout(state.sync.timer);
   state.sync.timer = setTimeout(() => syncNow({ silent: true }), 900);
+}
+
+async function sendHeartbeat() {
+  if (!state.cloudConfig.apiBase) return;
+  if (Date.now() - (store.lastHeartbeatAt || 0) < 6 * 60 * 60 * 1000) return;
+  try {
+    await cloudRequest("/api/analytics/heartbeat", {
+      method: "POST",
+      body: { deviceId: store.deviceId }
+    });
+    store.lastHeartbeatAt = Date.now();
+    saveStore();
+  } catch {}
 }
 
 async function authenticateAccount(mode, login, password) {
@@ -1558,7 +1573,7 @@ function renderOverlay() {
               : ""
           }
         </div>
-        <p class="auth-note">无需邮箱验证码或短信。若忘记密码，当前无法找回云端同步账号。</p>
+        <p class="auth-note">无需邮箱验证码或短信。若忘记密码，当前无法找回云端同步账号。账号数据用于跨设备同步；开发者后台可按账号查看学习记录用于统计和内容维护。</p>
         <button class="link-button auth-switch" data-action="auth-toggle">
           ${isRegister ? "已经有账号？返回登录" : "还没有账号？注册一个"}
         </button>
@@ -1810,6 +1825,7 @@ async function boot() {
   if (state.auth?.token && state.cloudConfig.apiBase) {
     syncNow({ silent: true });
   }
+  sendHeartbeat();
   setInterval(() => {
     if (document.visibilityState === "visible") syncNow({ silent: true });
   }, 60000);
@@ -1823,6 +1839,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && state.auth?.token) {
     syncNow({ silent: true });
   }
+  if (document.visibilityState === "visible") sendHeartbeat();
 });
 
 window.addEventListener("online", () => {
