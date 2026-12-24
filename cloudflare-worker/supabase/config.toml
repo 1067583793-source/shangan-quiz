@@ -1,0 +1,4 @@
+project_id = "lvfgwwwhalukxevypujx"
+
+[functions.quiz-api]
+verify_jwt = false

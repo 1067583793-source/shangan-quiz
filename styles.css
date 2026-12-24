@@ -130,6 +130,34 @@ input:focus-visible {
   gap: 6px;
 }
 
+.account-button {
+  position: relative;
+}
+
+.account-dot {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--bg);
+  border-radius: 50%;
+  background: #a5aca8;
+}
+
+.account-dot.synced {
+  background: var(--success);
+}
+
+.account-dot.syncing {
+  background: var(--gold);
+}
+
+.account-dot.offline,
+.account-dot.error {
+  background: var(--danger);
+}
+
 .icon-button {
   width: 40px;
   height: 40px;
@@ -1270,6 +1298,84 @@ button.module-row:hover {
   margin-top: 2px;
   color: var(--muted);
   font-size: 12px;
+}
+
+.account-profile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.account-avatar {
+  width: 46px;
+  height: 46px;
+  flex: 0 0 46px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: #fff;
+  background: var(--primary);
+}
+
+.account-profile strong,
+.account-profile span {
+  display: block;
+}
+
+.account-profile strong {
+  font-size: 17px;
+}
+
+.account-profile div > span {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.account-metrics {
+  margin-top: 16px;
+}
+
+.account-actions {
+  display: flex;
+  gap: 9px;
+}
+
+.account-actions .button {
+  flex: 1;
+}
+
+.auth-form {
+  margin-top: 18px;
+  display: grid;
+  gap: 13px;
+}
+
+.auth-form label {
+  display: grid;
+  gap: 6px;
+}
+
+.auth-form label > span {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.auth-form .search-input {
+  height: 44px;
+}
+
+.auth-note {
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.auth-switch {
+  margin-top: 12px;
+  padding: 2px 0;
 }
 
 .loading-state {

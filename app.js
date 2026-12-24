@@ -1,4 +1,5 @@
 const STORAGE_KEY = "shangan-quiz-v2";
+const AUTH_STORAGE_KEY = "shangan-quiz-auth-v1";
 
 const ICONS = {
   home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-7h6v7"/>',
@@ -38,6 +39,10 @@ const ICONS = {
   timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M9 2h6"/>',
   chevronDown: '<path d="m6 9 6 6 6-6"/>',
   housePlus: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h5"/><path d="M19 14v7"/><path d="M15.5 17.5h7"/>'
+  ,
+  user: '<path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="8" r="5"/>',
+  cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.7-9h1.8a4.5 4.5 0 1 1 0 9Z"/>',
+  logOut: '<path d="M10 17l5-5-5-5"/><path d="M15 12H3"/><path d="M21 19V5a2 2 0 0 0-2-2h-6"/>'
 };
 
 function icon(name, size = "") {
@@ -62,15 +67,20 @@ function todayKey(date = new Date()) {
 
 function defaultStore() {
   return {
+    deviceId: crypto.randomUUID ? crypto.randomUUID() : `dev-${Date.now()}-${Math.random().toString(16).slice(2)}`,
     stats: {
       answered: 0,
       correct: 0,
       days: {},
-      banks: {}
+      banks: {},
+      updatedAt: 0
     },
+    peerDeviceStats: {},
     wrong: {},
+    wrongTombstones: {},
     history: [],
-    currentSession: null
+    currentSession: null,
+    currentSessionUpdatedAt: 0
   };
 }
 
@@ -81,16 +91,21 @@ function loadStore() {
     return {
       ...defaultStore(),
       ...parsed,
+      deviceId: parsed.deviceId || defaultStore().deviceId,
       stats: { ...defaultStore().stats, ...(parsed.stats || {}) },
+      peerDeviceStats: parsed.peerDeviceStats || {},
       wrong: parsed.wrong || {},
-      history: Array.isArray(parsed.history) ? parsed.history : []
+      wrongTombstones: parsed.wrongTombstones || {},
+      history: Array.isArray(parsed.history) ? parsed.history : [],
+      currentSession: parsed.currentSession || null,
+      currentSessionUpdatedAt: parsed.currentSessionUpdatedAt || 0
     };
   } catch {
     return defaultStore();
   }
 }
 
-const store = loadStore();
+let store = loadStore();
 
 function saveStore() {
   try {
@@ -100,9 +115,39 @@ function saveStore() {
   }
 }
 
+function loadAuth() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) || "null");
+    return parsed?.token && parsed?.user ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveAuth() {
+  try {
+    if (state.auth?.token) {
+      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(state.auth));
+    } else {
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+    }
+  } catch {}
+}
+
 const state = {
   catalog: null,
   chapterCache: new Map(),
+  cloudConfig: { apiBase: "", enabled: false },
+  auth: loadAuth(),
+  authMode: "login",
+  sync: {
+    status: "local",
+    lastSyncAt: 0,
+    error: "",
+    syncing: false,
+    timer: null,
+    promise: null
+  },
   view: "home",
   overlay: null,
   setup: {
@@ -120,6 +165,259 @@ const state = {
   multiSelected: [],
   loading: false
 };
+
+function emptyStats() {
+  return { answered: 0, correct: 0, days: {}, banks: {}, updatedAt: 0 };
+}
+
+function mergeStats(left, right) {
+  const a = left || emptyStats();
+  const b = right || emptyStats();
+  return (b.updatedAt || 0) > (a.updatedAt || 0) ? b : a;
+}
+
+function aggregateStats() {
+  const result = { answered: 0, correct: 0, days: {}, banks: {} };
+  const devices = { ...store.peerDeviceStats, [store.deviceId]: store.stats };
+  for (const deviceStats of Object.values(devices)) {
+    result.answered += deviceStats?.answered || 0;
+    result.correct += deviceStats?.correct || 0;
+    for (const [day, value] of Object.entries(deviceStats?.days || {})) {
+      if (!result.days[day]) result.days[day] = { answered: 0, correct: 0 };
+      result.days[day].answered += value.answered || 0;
+      result.days[day].correct += value.correct || 0;
+    }
+    for (const [bankId, value] of Object.entries(deviceStats?.banks || {})) {
+      if (!result.banks[bankId]) result.banks[bankId] = { answered: 0, correct: 0 };
+      result.banks[bankId].answered += value.answered || 0;
+      result.banks[bankId].correct += value.correct || 0;
+    }
+  }
+  return result;
+}
+
+function buildSyncState() {
+  return {
+    schema: 2,
+    deviceId: store.deviceId,
+    statsByDevice: {
+      ...structuredClone(store.peerDeviceStats || {}),
+      [store.deviceId]: structuredClone(store.stats)
+    },
+    wrong: structuredClone(store.wrong || {}),
+    wrongTombstones: structuredClone(store.wrongTombstones || {}),
+    history: structuredClone(store.history || []),
+    currentSession: structuredClone(store.currentSession || null),
+    currentSessionUpdatedAt: store.currentSessionUpdatedAt || 0,
+    updatedAt: Date.now()
+  };
+}
+
+function mergeSyncStates(localState, remoteState) {
+  const local = localState || {};
+  const remote = remoteState || {};
+  const statsByDevice = {};
+  for (const source of [remote.statsByDevice || {}, local.statsByDevice || {}]) {
+    for (const [deviceId, stats] of Object.entries(source)) {
+      statsByDevice[deviceId] = mergeStats(statsByDevice[deviceId], stats);
+    }
+  }
+
+  const wrong = {};
+  for (const source of [remote.wrong || {}, local.wrong || {}]) {
+    for (const [id, entry] of Object.entries(source)) {
+      if (!wrong[id] || (entry.lastAt || 0) > (wrong[id].lastAt || 0)) {
+        wrong[id] = entry;
+      }
+    }
+  }
+
+  const wrongTombstones = {};
+  for (const source of [remote.wrongTombstones || {}, local.wrongTombstones || {}]) {
+    for (const [id, timestamp] of Object.entries(source)) {
+      wrongTombstones[id] = Math.max(wrongTombstones[id] || 0, timestamp || 0);
+    }
+  }
+  for (const [id, timestamp] of Object.entries(wrongTombstones)) {
+    if (wrong[id] && (wrong[id].lastAt || 0) <= timestamp) delete wrong[id];
+  }
+
+  const historyById = new Map();
+  for (const item of [...(remote.history || []), ...(local.history || [])]) {
+    if (item?.id) historyById.set(item.id, item);
+  }
+  const history = [...historyById.values()].sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 40);
+
+  const localSessionTime = local.currentSessionUpdatedAt || 0;
+  const remoteSessionTime = remote.currentSessionUpdatedAt || 0;
+  const useLocalSession = localSessionTime >= remoteSessionTime;
+  return {
+    schema: 2,
+    statsByDevice,
+    wrong,
+    wrongTombstones,
+    history,
+    currentSession: useLocalSession ? local.currentSession || null : remote.currentSession || null,
+    currentSessionUpdatedAt: useLocalSession ? localSessionTime : remoteSessionTime,
+    updatedAt: Math.max(local.updatedAt || 0, remote.updatedAt || 0)
+  };
+}
+
+function applyCloudState(syncData) {
+  if (!syncData || typeof syncData !== "object") return;
+  const statsByDevice = syncData.statsByDevice || {};
+  if (statsByDevice[store.deviceId]) {
+    store.stats = { ...emptyStats(), ...statsByDevice[store.deviceId] };
+  }
+  store.peerDeviceStats = {};
+  for (const [deviceId, stats] of Object.entries(statsByDevice)) {
+    if (deviceId !== store.deviceId) store.peerDeviceStats[deviceId] = stats;
+  }
+  store.wrong = syncData.wrong || {};
+  store.wrongTombstones = syncData.wrongTombstones || {};
+  store.history = Array.isArray(syncData.history) ? syncData.history : [];
+  store.currentSession = syncData.currentSession || null;
+  store.currentSessionUpdatedAt = syncData.currentSessionUpdatedAt || 0;
+  state.session = store.currentSession;
+  saveStore();
+}
+
+async function loadCloudConfig() {
+  try {
+    const response = await fetch("./data/cloud.json", { cache: "no-cache" });
+    if (!response.ok) return;
+    const config = await response.json();
+    state.cloudConfig = {
+      apiBase: String(config.apiBase || "").replace(/\/+$/, ""),
+      enabled: Boolean(config.enabled && config.apiBase)
+    };
+  } catch {
+    state.cloudConfig = { apiBase: "", enabled: false };
+  }
+}
+
+async function cloudRequest(path, options = {}) {
+  if (!state.cloudConfig.apiBase) throw new Error("云同步服务尚未配置");
+  const headers = { ...(options.headers || {}) };
+  if (state.auth?.token) headers.Authorization = `Bearer ${state.auth.token}`;
+  if (options.body) headers["Content-Type"] = "application/json";
+  const response = await fetch(`${state.cloudConfig.apiBase}${path}`, {
+    ...options,
+    headers,
+    body: options.body ? JSON.stringify(options.body) : undefined
+  });
+  let data = {};
+  try {
+    data = await response.json();
+  } catch {}
+  if (!response.ok) {
+    const error = new Error(data?.error || `请求失败 (${response.status})`);
+    error.status = response.status;
+    error.data = data;
+    throw error;
+  }
+  return data;
+}
+
+function refreshSyncUi() {
+  if (state.overlay === "account") {
+    renderOverlay();
+  } else if (state.view !== "practice" && state.view !== "result") {
+    render();
+  }
+}
+
+async function syncNow({ silent = false } = {}) {
+  if (!state.auth?.token || !state.cloudConfig.apiBase) {
+    state.sync.status = "local";
+    return false;
+  }
+  if (state.sync.syncing && state.sync.promise) return state.sync.promise;
+
+  state.sync.syncing = true;
+  state.sync.status = "syncing";
+  state.sync.error = "";
+  state.sync.promise = (async () => {
+    try {
+      let merged = buildSyncState();
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const remote = await cloudRequest("/api/state", { method: "GET" });
+        merged = mergeSyncStates(merged, remote.state);
+        try {
+          await cloudRequest("/api/state", {
+            method: "PUT",
+            body: { state: merged, baseVersion: remote.version }
+          });
+          break;
+        } catch (error) {
+          if (error.status !== 409 || !error.data?.current) throw error;
+          merged = mergeSyncStates(merged, error.data.current.state);
+          if (attempt === 3) throw new Error("同步冲突较多，请稍后重试");
+        }
+      }
+      applyCloudState(merged);
+      state.sync.status = "synced";
+      state.sync.lastSyncAt = Date.now();
+      state.sync.error = "";
+      if (!silent) showToast("云端同步完成");
+      refreshSyncUi();
+      return true;
+    } catch (error) {
+      if (error.status === 401) {
+        state.auth = null;
+        saveAuth();
+        state.sync.status = "error";
+        state.sync.error = "登录已失效，请重新登录";
+        if (!silent) showToast("登录已失效，请重新登录");
+      } else {
+        state.sync.status = navigator.onLine === false ? "offline" : "error";
+        state.sync.error = error?.message || "同步失败";
+        if (!silent) showToast(state.sync.error);
+      }
+      refreshSyncUi();
+      return false;
+    } finally {
+      state.sync.syncing = false;
+      state.sync.promise = null;
+    }
+  })();
+  return state.sync.promise;
+}
+
+function scheduleCloudSync() {
+  if (!state.auth?.token || !state.cloudConfig.apiBase) return;
+  clearTimeout(state.sync.timer);
+  state.sync.timer = setTimeout(() => syncNow({ silent: true }), 900);
+}
+
+async function authenticateAccount(mode, login, password) {
+  if (!state.cloudConfig.apiBase) throw new Error("云同步服务尚未配置");
+  const endpoint = mode === "register" ? "/api/register" : "/api/login";
+  const result = await cloudRequest(endpoint, {
+    method: "POST",
+    body: { login, password }
+  });
+  state.auth = { token: result.token, user: result.user };
+  saveAuth();
+  state.sync.status = "syncing";
+  await syncNow({ silent: true });
+}
+
+async function logoutAccount() {
+  if (state.auth?.token) await syncNow({ silent: true });
+  state.auth = null;
+  saveAuth();
+  store = defaultStore();
+  saveStore();
+  state.session = null;
+  state.result = null;
+  state.sync.status = "local";
+  state.sync.lastSyncAt = 0;
+  state.sync.error = "";
+  state.view = "home";
+  state.overlay = null;
+  render();
+}
 
 function findBank(bankId) {
   return state.catalog?.banks.find((bank) => bank.id === bankId);
@@ -342,6 +640,7 @@ function recordAttempt(question, selected, correct) {
   if (!stats.banks[question.bankId]) stats.banks[question.bankId] = { answered: 0, correct: 0 };
   stats.banks[question.bankId].answered += 1;
   stats.banks[question.bankId].correct += correct ? 1 : 0;
+  stats.updatedAt = now;
 
   let removedFromWrong = false;
   if (correct) {
@@ -351,6 +650,7 @@ function recordAttempt(question, selected, correct) {
       existing.lastAt = now;
       if (existing.streak >= 2) {
         delete store.wrong[question.id];
+        store.wrongTombstones[question.id] = now;
         removedFromWrong = true;
       }
     }
@@ -369,7 +669,9 @@ function recordAttempt(question, selected, correct) {
 
 function persistSession() {
   store.currentSession = state.session;
+  store.currentSessionUpdatedAt = Date.now();
   saveStore();
+  scheduleCloudSync();
 }
 
 function submitAnswer(selected) {
@@ -436,8 +738,10 @@ function finishSession() {
   });
   store.history = store.history.slice(0, 40);
   store.currentSession = null;
+  store.currentSessionUpdatedAt = Date.now();
   state.session = null;
   saveStore();
+  scheduleCloudSync();
   state.view = "result";
   render();
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -475,10 +779,23 @@ function statAccuracy(answered, correct) {
   return answered ? Math.round((correct / answered) * 100) : 0;
 }
 
+function syncStatusText() {
+  const labels = {
+    local: "仅本机保存",
+    syncing: "正在同步…",
+    synced: state.sync.lastSyncAt
+      ? `已同步 · ${new Date(state.sync.lastSyncAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`
+      : "已连接云端",
+    offline: "当前离线，联网后自动同步",
+    error: state.sync.error || "同步失败，请重试"
+  };
+  return labels[state.sync.status] || "仅本机保存";
+}
+
 function renderTopbar() {
   const titles = {
     home: "随机、模块与错题专项练习",
-    wrong: "错题会自动保存在本机",
+    wrong: state.auth ? `已连接账号 ${state.auth.user.login}` : "登录后可在手机和电脑间同步",
     paper: "用错题生成同类巩固卷",
     data: "学习记录与正确率",
     practice: state.session?.title || "练习",
@@ -499,6 +816,18 @@ function renderTopbar() {
         <small>${escapeHtml(titles[state.view] || "")}</small>
       </div>
     </div>
+    ${
+      !canGoBack
+        ? `
+          <div class="top-actions">
+            <button class="icon-button account-button" data-action="open-account" aria-label="账号与同步">
+              ${icon(state.auth ? "cloud" : "user", "large")}
+              <span class="account-dot ${state.auth ? state.sync.status : "local"}"></span>
+            </button>
+          </div>
+        `
+        : ""
+    }
   `;
 }
 
@@ -534,9 +863,10 @@ function renderBottomNav() {
 }
 
 function renderHome() {
-  const today = store.stats.days[todayKey()] || { answered: 0, correct: 0 };
+  const aggregate = aggregateStats();
+  const today = aggregate.days[todayKey()] || { answered: 0, correct: 0 };
   const todayAccuracy = statAccuracy(today.answered, today.correct);
-  const overallAccuracy = statAccuracy(store.stats.answered, store.stats.correct);
+  const overallAccuracy = statAccuracy(aggregate.answered, aggregate.correct);
   const resume = store.currentSession;
   return `
     <section class="hero-band">
@@ -605,7 +935,7 @@ function renderHome() {
       <div class="list-panel">
         ${state.catalog.banks
           .map((bank) => {
-            const bankStat = store.stats.banks[bank.id] || { answered: 0, correct: 0 };
+            const bankStat = aggregate.banks[bank.id] || { answered: 0, correct: 0 };
             const accuracy = statAccuracy(bankStat.answered, bankStat.correct);
             return `
               <button class="bank-row" data-action="open-setup" data-kind="module" data-bank="${bank.id}">
@@ -774,13 +1104,14 @@ function renderPaperPage() {
 }
 
 function renderData() {
+  const aggregate = aggregateStats();
   const days = [];
   const now = new Date();
   for (let i = 6; i >= 0; i -= 1) {
     const date = new Date(now);
     date.setDate(now.getDate() - i);
     const key = todayKey(date);
-    const value = store.stats.days[key] || { answered: 0, correct: 0 };
+    const value = aggregate.days[key] || { answered: 0, correct: 0 };
     days.push({
       key,
       label: ["日", "一", "二", "三", "四", "五", "六"][date.getDay()],
@@ -788,16 +1119,24 @@ function renderData() {
     });
   }
   const maxCount = Math.max(1, ...days.map((day) => day.answered));
-  const accuracy = statAccuracy(store.stats.answered, store.stats.correct);
+  const accuracy = statAccuracy(aggregate.answered, aggregate.correct);
   const today = days[days.length - 1];
   const recent = store.history.slice(0, 10);
   return `
     <section class="page-intro">
       <h1>学习数据</h1>
-      <p>所有记录保存在当前设备，不会上传到外部服务器。</p>
+      <p>${state.auth ? `已登录 ${escapeHtml(state.auth.user.login)}，学习记录会合并到同一账号。` : "当前记录仅保存在本机；登录账号后可在手机和电脑间共享。"}</p>
     </section>
+    <div class="action-strip" style="margin-bottom:14px">
+      <span class="mode-icon">${icon(state.auth ? "cloud" : "user", "small")}</span>
+      <span class="action-strip-copy">
+        <strong>${state.auth ? "云同步已开启" : "开启跨设备同步"}</strong>
+        <span>${state.auth ? syncStatusText() : "登录同一个账号，错题与进度自动合并"}</span>
+      </span>
+      <button class="button compact ${state.auth ? "secondary" : ""}" data-action="open-account">${state.auth ? "管理" : "登录"}</button>
+    </div>
     <section class="summary-band">
-      <div class="summary-metric"><strong>${store.stats.answered}</strong><span>累计作答</span></div>
+      <div class="summary-metric"><strong>${aggregate.answered}</strong><span>累计作答</span></div>
       <div class="summary-metric"><strong>${accuracy}%</strong><span>累计正确率</span></div>
       <div class="summary-metric"><strong>${today.answered}</strong><span>今日作答</span></div>
     </section>
@@ -824,7 +1163,7 @@ function renderData() {
       <div class="metric-list">
         ${state.catalog.banks
           .map((bank) => {
-            const item = store.stats.banks[bank.id] || { answered: 0, correct: 0 };
+            const item = aggregate.banks[bank.id] || { answered: 0, correct: 0 };
             return `
               <div class="metric-row">
                 <span class="bank-swatch ${bank.id}" style="height:34px"></span>
@@ -1141,6 +1480,93 @@ function renderOverlay() {
     foot = `<button class="button full" data-action="start-paper" ${wrongCount ? "" : "disabled"}>${icon("fileCheck", "small")}生成并开始</button>`;
   }
 
+  if (state.overlay === "account") {
+    if (!state.cloudConfig.apiBase) {
+      title = "账号与同步";
+      body = `
+        <div class="action-strip">
+          <span class="mode-icon">${icon("cloud", "small")}</span>
+          <span class="action-strip-copy">
+            <strong>云同步服务尚未启用</strong>
+            <span>当前学习记录仍只保存在这台设备。</span>
+          </span>
+        </div>
+      `;
+      foot = `<button class="button full" disabled>等待部署云同步服务</button>`;
+    } else if (state.auth) {
+      title = "账号与同步";
+      body = `
+        <div class="account-profile">
+          <span class="account-avatar">${icon("user", "large")}</span>
+          <div>
+            <strong>${escapeHtml(state.auth.user.login)}</strong>
+            <span>已登录，手机和电脑使用同一账号即可共享进度</span>
+          </div>
+        </div>
+        <div class="metric-list account-metrics">
+          <div class="metric-row">
+            <span class="mode-icon">${icon("cloud", "small")}</span>
+            <div class="row-main">
+              <strong>${escapeHtml(syncStatusText())}</strong>
+              <span>错题、正确率、历史与未完成练习会自动合并</span>
+            </div>
+          </div>
+          <div class="metric-row">
+            <span class="mode-icon">${icon("notebookPen", "small")}</span>
+            <div class="row-main">
+              <strong>${Object.keys(store.wrong).length} 道待巩固错题</strong>
+              <span>本机与云端会在每次做题后自动同步</span>
+            </div>
+          </div>
+        </div>
+        <p class="auth-note">退出账号会清除这台设备上的账号数据，云端数据不会删除。</p>
+      `;
+      foot = `
+        <div class="account-actions">
+          <button class="button secondary" data-action="sync-now" ${state.sync.syncing ? "disabled" : ""}>${icon("rotateCcw", "small")}${state.sync.syncing ? "同步中…" : "立即同步"}</button>
+          <button class="button danger" data-action="logout-account">${icon("logOut", "small")}退出登录</button>
+        </div>
+      `;
+    } else {
+      const isRegister = state.authMode === "register";
+      title = isRegister ? "注册同步账号" : "登录同步账号";
+      body = `
+        <div class="action-strip">
+          <span class="mode-icon">${icon("cloud", "small")}</span>
+          <span class="action-strip-copy">
+            <strong>登录后合并本机与云端数据</strong>
+            <span>手机、平板和电脑使用同一个登录名与密码。</span>
+          </span>
+        </div>
+        <div class="auth-form">
+          <label>
+            <span>登录名</span>
+            <input id="authLogin" class="search-input" type="text" maxlength="40" autocomplete="username" placeholder="3-40 位字母、数字、_ . @ -" />
+          </label>
+          <label>
+            <span>密码</span>
+            <input id="authPassword" class="search-input" type="password" maxlength="72" autocomplete="${isRegister ? "new-password" : "current-password"}" placeholder="至少 6 位" />
+          </label>
+          ${
+            isRegister
+              ? `
+                <label>
+                  <span>确认密码</span>
+                  <input id="authPassword2" class="search-input" type="password" maxlength="72" autocomplete="new-password" placeholder="再输入一次密码" />
+                </label>
+              `
+              : ""
+          }
+        </div>
+        <p class="auth-note">无需邮箱验证码或短信。若忘记密码，当前无法找回云端同步账号。</p>
+        <button class="link-button auth-switch" data-action="auth-toggle">
+          ${isRegister ? "已经有账号？返回登录" : "还没有账号？注册一个"}
+        </button>
+      `;
+      foot = `<button class="button full" data-action="auth-submit">${icon("cloud", "small")}${isRegister ? "注册并开启同步" : "登录并同步"}</button>`;
+    }
+  }
+
   root.innerHTML = `
     <div class="sheet-backdrop" id="sheetBackdrop">
       <section class="bottom-sheet" role="dialog" aria-modal="true" aria-label="${title}">
@@ -1218,6 +1644,36 @@ document.addEventListener("click", async (event) => {
     setView(target.dataset.view);
   } else if (action === "open-setup") {
     openSetup(target.dataset.kind, target.dataset.bank);
+  } else if (action === "open-account") {
+    state.overlay = "account";
+    renderOverlay();
+  } else if (action === "auth-toggle") {
+    state.authMode = state.authMode === "register" ? "login" : "register";
+    renderOverlay();
+  } else if (action === "auth-submit") {
+    await runWithButton(target, async () => {
+      const login = document.querySelector("#authLogin")?.value.trim() || "";
+      const password = document.querySelector("#authPassword")?.value || "";
+      const password2 = document.querySelector("#authPassword2")?.value;
+      if (state.authMode === "register" && password !== password2) {
+        throw new Error("两次输入的密码不一致");
+      }
+      const mode = state.authMode;
+      await authenticateAccount(mode, login, password);
+      closeOverlay();
+      render();
+      showToast(mode === "register" ? "账号已创建并开启同步" : "登录成功，数据已同步");
+    });
+  } else if (action === "sync-now") {
+    await runWithButton(target, async () => {
+      const success = await syncNow({ silent: false });
+      if (success) render();
+    });
+  } else if (action === "logout-account") {
+    if (window.confirm("退出后会清除这台设备上的账号数据，云端数据不会删除。确定退出吗？")) {
+      await logoutAccount();
+      showToast("已退出账号");
+    }
   } else if (action === "close-overlay") {
     closeOverlay();
   } else if (action === "set-random-bank") {
@@ -1293,8 +1749,10 @@ document.addEventListener("click", async (event) => {
     state.wrongLimit = 30;
     render();
   } else if (action === "remove-wrong") {
+    store.wrongTombstones[target.dataset.id] = Date.now();
     delete store.wrong[target.dataset.id];
     saveStore();
+    scheduleCloudSync();
     render();
     showToast("已移出错题本");
   } else if (action === "more-wrong") {
@@ -1330,10 +1788,11 @@ document.addEventListener("input", (event) => {
 async function boot() {
   render();
   try {
-    await loadCatalog();
+    await Promise.all([loadCatalog(), loadCloudConfig()]);
     if (state.session && !state.session.questions?.length) {
       state.session = null;
       store.currentSession = null;
+      store.currentSessionUpdatedAt = Date.now();
       saveStore();
     }
   } catch (error) {
@@ -1348,7 +1807,27 @@ async function boot() {
     return;
   }
   render();
+  if (state.auth?.token && state.cloudConfig.apiBase) {
+    syncNow({ silent: true });
+  }
+  setInterval(() => {
+    if (document.visibilityState === "visible") syncNow({ silent: true });
+  }, 60000);
 }
+
+window.addEventListener("focus", () => {
+  if (state.auth?.token) syncNow({ silent: true });
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && state.auth?.token) {
+    syncNow({ silent: true });
+  }
+});
+
+window.addEventListener("online", () => {
+  if (state.auth?.token) syncNow({ silent: true });
+});
 
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
   window.addEventListener("load", () => {

@@ -1,0 +1,12 @@
+name = "shangan-quiz-api"
+main = "src/index.js"
+compatibility_date = "2026-12-24"
+workers_dev = true
+
+[vars]
+ALLOWED_ORIGINS = "https://1067583793-source.github.io,http://127.0.0.1:4173,http://localhost:4173"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "shangan-quiz-db"
+database_id = "9944d6fd-b097-4659-87cc-dd0bf6e78423"
