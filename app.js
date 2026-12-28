@@ -270,6 +270,12 @@ function mergeSyncStates(localState, remoteState) {
 
 function applyCloudState(syncData) {
   if (!syncData || typeof syncData !== "object") return;
+  const localSession = store.currentSession || null;
+  const localSessionUpdatedAt = store.currentSessionUpdatedAt || 0;
+  const remoteSessionUpdatedAt = syncData.currentSessionUpdatedAt || 0;
+  const keepLocalSession =
+    state.view === "practice" ||
+    localSessionUpdatedAt >= remoteSessionUpdatedAt;
   const statsByDevice = syncData.statsByDevice || {};
   if (statsByDevice[store.deviceId]) {
     store.stats = { ...emptyStats(), ...statsByDevice[store.deviceId] };
@@ -281,9 +287,14 @@ function applyCloudState(syncData) {
   store.wrong = syncData.wrong || {};
   store.wrongTombstones = syncData.wrongTombstones || {};
   store.history = Array.isArray(syncData.history) ? syncData.history : [];
-  store.currentSession = syncData.currentSession || null;
-  store.currentSessionUpdatedAt = syncData.currentSessionUpdatedAt || 0;
-  state.session = store.currentSession;
+  if (keepLocalSession) {
+    store.currentSession = localSession;
+    store.currentSessionUpdatedAt = localSessionUpdatedAt;
+  } else {
+    store.currentSession = syncData.currentSession || null;
+    store.currentSessionUpdatedAt = remoteSessionUpdatedAt;
+    state.session = store.currentSession;
+  }
   saveStore();
 }
 
@@ -360,7 +371,11 @@ async function syncNow({ silent = false } = {}) {
           if (attempt === 3) throw new Error("同步冲突较多，请稍后重试");
         }
       }
+      const mergedSessionUpdatedAt = merged.currentSessionUpdatedAt || 0;
       applyCloudState(merged);
+      if ((store.currentSessionUpdatedAt || 0) > mergedSessionUpdatedAt) {
+        scheduleCloudSync();
+      }
       state.sync.status = "synced";
       state.sync.lastSyncAt = Date.now();
       state.sync.error = "";
