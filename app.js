@@ -140,6 +140,8 @@ const state = {
   catalog: null,
   chapterCache: new Map(),
   chapterRequests: new Map(),
+  randomPackCache: new Map(),
+  randomPackRequests: new Map(),
   cloudConfig: { apiBase: "", enabled: false },
   auth: loadAuth(),
   authMode: "login",
@@ -495,6 +497,34 @@ async function loadChapters(bankId, chapterIds) {
   return groups.flat();
 }
 
+async function loadRandomPack(bankId, packIndex) {
+  const cacheKey = `${bankId}:${packIndex}`;
+  if (state.randomPackCache.has(cacheKey)) return state.randomPackCache.get(cacheKey);
+  if (state.randomPackRequests.has(cacheKey)) return state.randomPackRequests.get(cacheKey);
+  const request = (async () => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30000);
+    try {
+      const file = `./data/${bankId}/random/r${String(packIndex).padStart(3, "0")}.json`;
+      const response = await fetch(file, { signal: controller.signal });
+      if (!response.ok) throw new Error("随机题包加载失败");
+      const questions = (await response.json()).filter((question) => question.answer?.length);
+      state.randomPackCache.set(cacheKey, questions);
+      return questions;
+    } catch (error) {
+      if (error?.name === "AbortError") {
+        throw new Error("随机题包加载超时，请检查网络后重试");
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+      state.randomPackRequests.delete(cacheKey);
+    }
+  })();
+  state.randomPackRequests.set(cacheKey, request);
+  return request;
+}
+
 function shuffle(items) {
   const copy = [...items];
   for (let i = copy.length - 1; i > 0; i -= 1) {
@@ -517,6 +547,15 @@ function weightedPick(items, weightKey) {
 async function sampleFromBank(bankId, count) {
   const bank = findBank(bankId);
   if (!bank) return [];
+  if (bank.randomPackCount) {
+    const order = shuffle(Array.from({ length: bank.randomPackCount }, (_, index) => index));
+    const pool = [];
+    for (const packIndex of order) {
+      pool.push(...(await loadRandomPack(bankId, packIndex)));
+      if (pool.length >= count) break;
+    }
+    return shuffle(pool).slice(0, Math.min(count, pool.length));
+  }
   const remaining = shuffle(allChapters(bank));
   const selected = [];
   let candidateCount = 0;
