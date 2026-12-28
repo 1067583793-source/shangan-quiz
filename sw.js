@@ -1,4 +1,4 @@
-const CACHE_VERSION = "shangan-quiz-v3";
+const CACHE_VERSION = "shangan-quiz-v4";
 const CORE_ASSETS = [
   "./",
   "./index.html",

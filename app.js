@@ -139,6 +139,7 @@ function saveAuth() {
 const state = {
   catalog: null,
   chapterCache: new Map(),
+  chapterRequests: new Map(),
   cloudConfig: { apiBase: "", enabled: false },
   auth: loadAuth(),
   authMode: "login",
@@ -462,13 +463,30 @@ async function loadCatalog() {
 async function loadChapter(bankId, chapterId) {
   const cacheKey = `${bankId}:${chapterId}`;
   if (state.chapterCache.has(cacheKey)) return state.chapterCache.get(cacheKey);
+  if (state.chapterRequests.has(cacheKey)) return state.chapterRequests.get(cacheKey);
   const chapter = findChapter(bankId, chapterId);
   if (!chapter) return [];
-  const response = await fetch(`./${chapter.file}`);
-  if (!response.ok) throw new Error(`章节题库加载失败：${chapter.name}`);
-  const questions = (await response.json()).filter((question) => question.answer?.length);
-  state.chapterCache.set(cacheKey, questions);
-  return questions;
+  const request = (async () => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30000);
+    try {
+      const response = await fetch(`./${chapter.file}`, { signal: controller.signal });
+      if (!response.ok) throw new Error(`章节题库加载失败：${chapter.name}`);
+      const questions = (await response.json()).filter((question) => question.answer?.length);
+      state.chapterCache.set(cacheKey, questions);
+      return questions;
+    } catch (error) {
+      if (error?.name === "AbortError") {
+        throw new Error(`加载「${chapter.name}」超时，请检查网络后重试`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+      state.chapterRequests.delete(cacheKey);
+    }
+  })();
+  state.chapterRequests.set(cacheKey, request);
+  return request;
 }
 
 async function loadChapters(bankId, chapterIds) {
@@ -502,9 +520,9 @@ async function sampleFromBank(bankId, count) {
   const remaining = shuffle(allChapters(bank));
   const selected = [];
   let candidateCount = 0;
-  const targetCandidates = Math.min(bank.count, Math.max(count * 2, count + 24));
+  const targetCandidates = Math.min(bank.count, count);
 
-  while (remaining.length && (candidateCount < targetCandidates || selected.length < 2)) {
+  while (remaining.length && candidateCount < targetCandidates) {
     const chapter = weightedPick(remaining, "count");
     remaining.splice(remaining.indexOf(chapter), 1);
     selected.push(chapter);
