@@ -151,6 +151,7 @@ const state = {
     error: "",
     syncing: false,
     timer: null,
+    idleHandle: null,
     promise: null
   },
   view: "home",
@@ -350,6 +351,12 @@ async function syncNow({ silent = false } = {}) {
   }
   if (state.sync.syncing && state.sync.promise) return state.sync.promise;
 
+  clearTimeout(state.sync.timer);
+  state.sync.timer = null;
+  if (state.sync.idleHandle != null && "cancelIdleCallback" in window) {
+    window.cancelIdleCallback(state.sync.idleHandle);
+    state.sync.idleHandle = null;
+  }
   state.sync.syncing = true;
   state.sync.status = "syncing";
   state.sync.error = "";
@@ -407,7 +414,22 @@ async function syncNow({ silent = false } = {}) {
 function scheduleCloudSync() {
   if (!state.auth?.token || !state.cloudConfig.apiBase) return;
   clearTimeout(state.sync.timer);
-  state.sync.timer = setTimeout(() => syncNow({ silent: true }), 900);
+  if (state.sync.idleHandle != null && "cancelIdleCallback" in window) {
+    window.cancelIdleCallback(state.sync.idleHandle);
+    state.sync.idleHandle = null;
+  }
+  state.sync.timer = setTimeout(() => {
+    state.sync.timer = null;
+    const run = () => {
+      state.sync.idleHandle = null;
+      syncNow({ silent: true });
+    };
+    if ("requestIdleCallback" in window) {
+      state.sync.idleHandle = window.requestIdleCallback(run, { timeout: 3500 });
+    } else {
+      run();
+    }
+  }, 2600);
 }
 
 async function sendHeartbeat() {
@@ -831,7 +853,7 @@ function finishSession() {
   scheduleCloudSync();
   state.view = "result";
   render();
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  window.scrollTo(0, 0);
 }
 
 function showToast(message) {
@@ -1695,7 +1717,7 @@ function setView(view) {
   }
   state.view = view;
   render();
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  window.scrollTo(0, 0);
 }
 
 function openSetup(kind, bankId) {
@@ -1812,6 +1834,7 @@ document.addEventListener("click", async (event) => {
     state.view = "home";
     render();
     window.scrollTo({ top: 0 });
+    if (state.auth?.token) syncNow({ silent: true });
   } else if (action === "go-home") {
     state.result = null;
     setView("home");
@@ -1823,7 +1846,12 @@ document.addEventListener("click", async (event) => {
       state.multiSelected = state.multiSelected.includes(key)
         ? state.multiSelected.filter((item) => item !== key)
         : [...state.multiSelected, key];
-      renderPracticeOnly();
+      const selectedKeys = new Set(state.multiSelected);
+      document.querySelectorAll('[data-action="choose-option"]').forEach((button) => {
+        button.classList.toggle("is-selected", selectedKeys.has(button.dataset.key));
+      });
+      const submitButton = document.querySelector('[data-action="submit-multi"]');
+      if (submitButton) submitButton.disabled = state.multiSelected.length === 0;
     } else {
       submitAnswer([key]);
     }
@@ -1858,11 +1886,6 @@ document.addEventListener("click", async (event) => {
     setView("practice");
   }
 });
-
-function renderPracticeOnly() {
-  const view = document.querySelector("#view");
-  view.innerHTML = renderPractice();
-}
 
 document.addEventListener("input", (event) => {
   if (event.target.id !== "moduleSearch") return;
@@ -1912,9 +1935,16 @@ document.addEventListener("visibilitychange", () => {
     syncNow({ silent: true });
   }
   if (document.visibilityState === "visible") sendHeartbeat();
+  if (document.visibilityState === "hidden" && state.auth?.token) {
+    syncNow({ silent: true });
+  }
 });
 
 window.addEventListener("online", () => {
+  if (state.auth?.token) syncNow({ silent: true });
+});
+
+window.addEventListener("pagehide", () => {
   if (state.auth?.token) syncNow({ silent: true });
 });
 
