@@ -1,4 +1,4 @@
-const CACHE_VERSION = "shangan-quiz-v9";
+const CACHE_VERSION = "shangan-quiz-v10";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -26,6 +26,14 @@ self.addEventListener("activate", (event) => {
       .keys()
       .then((keys) => Promise.all(keys.filter((key) => key !== CACHE_VERSION).map((key) => caches.delete(key))))
       .then(() => self.clients.claim())
+      .then(async () => {
+        const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+        for (const client of clients) {
+          if (client.url.startsWith(self.location.origin)) {
+            client.navigate(client.url).catch(() => {});
+          }
+        }
+      })
   );
 });
 
