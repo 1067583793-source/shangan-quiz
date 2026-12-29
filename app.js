@@ -1,5 +1,6 @@
 const STORAGE_KEY = "shangan-quiz-v2";
 const AUTH_STORAGE_KEY = "shangan-quiz-auth-v1";
+const MAX_ACTIVE_SESSIONS = 5;
 
 const ICONS = {
   home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-7h6v7"/>',
@@ -96,6 +97,8 @@ function defaultStore() {
     wrong: {},
     wrongTombstones: {},
     history: [],
+    activeSessions: [],
+    sessionTombstones: {},
     currentSession: null,
     currentSessionUpdatedAt: 0,
     lastHeartbeatAt: 0
@@ -106,6 +109,21 @@ function loadStore() {
   try {
     const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
     if (!parsed || typeof parsed !== "object") return defaultStore();
+    const parsedSessions = Array.isArray(parsed.activeSessions) ? parsed.activeSessions : [];
+    const migratedSessions = parsedSessions.length
+      ? parsedSessions
+      : parsed.currentSession?.id
+        ? [parsed.currentSession]
+        : [];
+    const activeSessions = migratedSessions
+      .filter((session) => session?.id && Array.isArray(session.questions) && session.questions.length)
+      .map((session) => ({
+        ...session,
+        updatedAt: session.updatedAt || parsed.currentSessionUpdatedAt || 0
+      }))
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+      .slice(0, MAX_ACTIVE_SESSIONS);
+    const latestSession = activeSessions[0] || null;
     return {
       ...defaultStore(),
       ...parsed,
@@ -115,8 +133,10 @@ function loadStore() {
       wrong: parsed.wrong || {},
       wrongTombstones: parsed.wrongTombstones || {},
       history: Array.isArray(parsed.history) ? parsed.history : [],
-      currentSession: parsed.currentSession || null,
-      currentSessionUpdatedAt: parsed.currentSessionUpdatedAt || 0,
+      activeSessions,
+      sessionTombstones: parsed.sessionTombstones || {},
+      currentSession: latestSession,
+      currentSessionUpdatedAt: latestSession?.updatedAt || parsed.currentSessionUpdatedAt || 0,
       lastHeartbeatAt: parsed.lastHeartbeatAt || 0
     };
   } catch {
@@ -181,7 +201,7 @@ const state = {
     paperSize: 20,
     ratio: "focus"
   },
-  session: store.currentSession || null,
+  session: null,
   result: null,
   wrongFilter: "all",
   wrongLimit: 30,
@@ -198,6 +218,71 @@ function mergeStats(left, right) {
   const a = left || emptyStats();
   const b = right || emptyStats();
   return (b.updatedAt || 0) > (a.updatedAt || 0) ? b : a;
+}
+
+function latestActiveTimestamp() {
+  return Math.max(
+    store.currentSessionUpdatedAt || 0,
+    ...(store.activeSessions || []).map((session) => session.updatedAt || 0)
+  );
+}
+
+function mergeActiveSessionSet(
+  sessionSources,
+  tombstoneSources,
+  liveSession = null
+) {
+  const sessionById = new Map();
+  for (const source of sessionSources) {
+    for (const session of source || []) {
+      if (!session?.id || !Array.isArray(session.questions) || !session.questions.length) continue;
+      const existing = sessionById.get(session.id);
+      if (!existing || (session.updatedAt || 0) >= (existing.updatedAt || 0)) {
+        sessionById.set(session.id, session);
+      }
+    }
+  }
+  if (liveSession?.id) {
+    const existing = sessionById.get(liveSession.id);
+    if (!existing || (liveSession.updatedAt || 0) >= (existing.updatedAt || 0)) {
+      sessionById.set(liveSession.id, liveSession);
+    }
+  }
+
+  const sessionTombstones = {};
+  for (const source of tombstoneSources) {
+    for (const [id, timestamp] of Object.entries(source || {})) {
+      sessionTombstones[id] = Math.max(sessionTombstones[id] || 0, timestamp || 0);
+    }
+  }
+  for (const [id, timestamp] of Object.entries(sessionTombstones)) {
+    const session = sessionById.get(id);
+    if (session && (session.updatedAt || 0) <= timestamp) sessionById.delete(id);
+  }
+
+  const sorted = [...sessionById.values()].sort(
+    (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)
+  );
+  const dropped = sorted.slice(MAX_ACTIVE_SESSIONS);
+  const now = Date.now();
+  for (const session of dropped) {
+    sessionTombstones[session.id] = Math.max(sessionTombstones[session.id] || 0, now);
+  }
+  const activeSessions = sorted.slice(0, MAX_ACTIVE_SESSIONS);
+  return { activeSessions, sessionTombstones };
+}
+
+function upsertActiveSession(session) {
+  const now = Date.now();
+  session.updatedAt = now;
+  const merged = mergeActiveSessionSet(
+    [[session, ...(store.activeSessions || [])]],
+    [store.sessionTombstones || {}]
+  );
+  store.activeSessions = merged.activeSessions;
+  store.sessionTombstones = merged.sessionTombstones;
+  store.currentSession = session;
+  store.currentSessionUpdatedAt = now;
 }
 
 function aggregateStats() {
@@ -231,6 +316,8 @@ function buildSyncState() {
     wrong: structuredClone(store.wrong || {}),
     wrongTombstones: structuredClone(store.wrongTombstones || {}),
     history: structuredClone(store.history || []),
+    activeSessions: structuredClone(store.activeSessions || []),
+    sessionTombstones: structuredClone(store.sessionTombstones || {}),
     currentSession: structuredClone(store.currentSession || null),
     currentSessionUpdatedAt: store.currentSessionUpdatedAt || 0,
     updatedAt: Date.now()
@@ -272,29 +359,45 @@ function mergeSyncStates(localState, remoteState) {
   }
   const history = [...historyById.values()].sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 40);
 
-  const localSessionTime = local.currentSessionUpdatedAt || 0;
-  const remoteSessionTime = remote.currentSessionUpdatedAt || 0;
-  const useLocalSession = localSessionTime >= remoteSessionTime;
+  const withLegacySession = (state) => {
+    const sessions = [...(state.activeSessions || [])];
+    if (
+      state.currentSession?.id &&
+      !sessions.some((session) => session.id === state.currentSession.id)
+    ) {
+      sessions.push({
+        ...state.currentSession,
+        updatedAt:
+          state.currentSession.updatedAt ||
+          state.currentSessionUpdatedAt ||
+          0
+      });
+    }
+    return sessions;
+  };
+  const mergedSessions = mergeActiveSessionSet(
+    [withLegacySession(remote), withLegacySession(local)],
+    [remote.sessionTombstones, local.sessionTombstones]
+  );
+  const latestSession = mergedSessions.activeSessions[0] || null;
   return {
     schema: 2,
     statsByDevice,
     wrong,
     wrongTombstones,
     history,
-    currentSession: useLocalSession ? local.currentSession || null : remote.currentSession || null,
-    currentSessionUpdatedAt: useLocalSession ? localSessionTime : remoteSessionTime,
+    activeSessions: mergedSessions.activeSessions,
+    sessionTombstones: mergedSessions.sessionTombstones,
+    currentSession: latestSession,
+    currentSessionUpdatedAt:
+      latestSession?.updatedAt ||
+      Math.max(local.currentSessionUpdatedAt || 0, remote.currentSessionUpdatedAt || 0),
     updatedAt: Math.max(local.updatedAt || 0, remote.updatedAt || 0)
   };
 }
 
 function applyCloudState(syncData) {
   if (!syncData || typeof syncData !== "object") return;
-  const localSession = store.currentSession || null;
-  const localSessionUpdatedAt = store.currentSessionUpdatedAt || 0;
-  const remoteSessionUpdatedAt = syncData.currentSessionUpdatedAt || 0;
-  const keepLocalSession =
-    state.view === "practice" ||
-    localSessionUpdatedAt >= remoteSessionUpdatedAt;
   const statsByDevice = syncData.statsByDevice || {};
   if (statsByDevice[store.deviceId]) {
     store.stats = { ...emptyStats(), ...statsByDevice[store.deviceId] };
@@ -306,13 +409,22 @@ function applyCloudState(syncData) {
   store.wrong = syncData.wrong || {};
   store.wrongTombstones = syncData.wrongTombstones || {};
   store.history = Array.isArray(syncData.history) ? syncData.history : [];
-  if (keepLocalSession) {
-    store.currentSession = localSession;
-    store.currentSessionUpdatedAt = localSessionUpdatedAt;
+  const liveSession = state.view === "practice" ? state.session : null;
+  const mergedSessions = mergeActiveSessionSet(
+    [syncData.activeSessions, store.activeSessions || []],
+    [syncData.sessionTombstones, store.sessionTombstones || {}],
+    liveSession
+  );
+  store.activeSessions = mergedSessions.activeSessions;
+  store.sessionTombstones = mergedSessions.sessionTombstones;
+  if (state.view === "practice" && liveSession) {
+    store.currentSession = liveSession;
+    store.currentSessionUpdatedAt = liveSession.updatedAt || Date.now();
+    state.session = liveSession;
   } else {
-    store.currentSession = syncData.currentSession || null;
-    store.currentSessionUpdatedAt = remoteSessionUpdatedAt;
-    state.session = store.currentSession;
+    store.currentSession = store.activeSessions[0] || null;
+    store.currentSessionUpdatedAt = store.currentSession?.updatedAt || Date.now();
+    state.session = null;
   }
   saveStore();
 }
@@ -398,7 +510,7 @@ async function syncNow({ silent = false } = {}) {
       }
       const mergedSessionUpdatedAt = merged.currentSessionUpdatedAt || 0;
       applyCloudState(merged);
-      if ((store.currentSessionUpdatedAt || 0) > mergedSessionUpdatedAt) {
+      if (latestActiveTimestamp() > mergedSessionUpdatedAt) {
         scheduleCloudSync();
       }
       state.sync.status = "synced";
@@ -720,13 +832,15 @@ async function makeWrongPaper(size, ratio) {
 }
 
 function createSession(questions, meta) {
+  const now = Date.now();
   return {
-    id: `s-${Date.now()}`,
+    id: `s-${now}-${Math.random().toString(16).slice(2, 8)}`,
     ...meta,
     questions,
     index: 0,
     answers: {},
-    startedAt: Date.now()
+    startedAt: now,
+    updatedAt: now
   };
 }
 
@@ -795,8 +909,8 @@ function recordAttempt(question, selected, correct) {
 }
 
 function persistSession() {
-  store.currentSession = state.session;
-  store.currentSessionUpdatedAt = Date.now();
+  if (!state.session) return;
+  upsertActiveSession(state.session);
   saveStore();
   scheduleCloudSync();
 }
@@ -864,8 +978,11 @@ function finishSession() {
     at: Date.now()
   });
   store.history = store.history.slice(0, 40);
-  store.currentSession = null;
-  store.currentSessionUpdatedAt = Date.now();
+  const finishedAt = Date.now();
+  store.sessionTombstones[session.id] = finishedAt;
+  store.activeSessions = (store.activeSessions || []).filter((item) => item.id !== session.id);
+  store.currentSession = store.activeSessions[0] || null;
+  store.currentSessionUpdatedAt = finishedAt;
   state.session = null;
   saveStore();
   scheduleCloudSync();
@@ -994,7 +1111,9 @@ function renderHome() {
   const today = aggregate.days[todayKey()] || { answered: 0, correct: 0 };
   const todayAccuracy = statAccuracy(today.answered, today.correct);
   const overallAccuracy = statAccuracy(aggregate.answered, aggregate.correct);
-  const resume = store.currentSession;
+  const activeSessions = [...(store.activeSessions || [])]
+    .filter((session) => session?.questions?.length)
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   return `
     <section class="hero-band">
       <div class="hero-top">
@@ -1019,16 +1138,36 @@ function renderHome() {
     </section>
 
     ${
-      resume
+      activeSessions.length
         ? `
-          <button class="resume-strip" data-action="resume-session">
-            <span class="mode-icon">${icon("play", "small")}</span>
-            <span class="resume-copy">
-              <strong>继续：${escapeHtml(resume.title)}</strong>
-              <span>第 ${resume.index + 1} / ${resume.questions.length} 题</span>
-            </span>
-            ${icon("chevronRight", "small")}
-          </button>
+          <section class="section resume-section">
+            <div class="section-heading">
+              <h2>继续做题</h2>
+              <span style="color:var(--muted);font-size:12px">${activeSessions.length} / ${MAX_ACTIVE_SESSIONS} 组</span>
+            </div>
+            <div class="resume-grid">
+              ${activeSessions
+                .map((session) => {
+                  const answeredCount = Object.keys(session.answers || {}).length;
+                  const percent = Math.round((answeredCount / session.questions.length) * 100);
+                  return `
+                    <div class="resume-card">
+                      <button class="resume-card-main" data-action="resume-session" data-id="${escapeHtml(session.id)}">
+                        <span class="mode-icon">${icon(session.mode === "paper" ? "fileCheck" : session.mode === "module" ? "layers" : "shuffle", "small")}</span>
+                        <span class="resume-copy">
+                          <strong>${escapeHtml(session.title || "继续练习")}</strong>
+                          <span>第 ${session.index + 1} / ${session.questions.length} 题 · 已完成 ${answeredCount} 题</span>
+                          <span class="progress-line"><span style="width:${percent}%"></span></span>
+                        </span>
+                        ${icon("chevronRight", "small")}
+                      </button>
+                      <button class="resume-card-remove" data-action="drop-session" data-id="${escapeHtml(session.id)}" aria-label="结束这组练习">${icon("x", "small")}</button>
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+          </section>
         `
         : ""
     }
@@ -1922,8 +2061,29 @@ document.addEventListener("click", async (event) => {
       setView("practice");
     });
   } else if (action === "resume-session") {
-    if (!state.session) state.session = store.currentSession;
+    const sessionId = target.dataset.id;
+    const activeSession =
+      store.activeSessions.find((session) => session.id === sessionId) ||
+      (store.currentSession?.id === sessionId ? store.currentSession : null);
+    if (!activeSession) {
+      showToast("这组练习已不存在");
+      render();
+      return;
+    }
+    state.session = activeSession;
     setView("practice");
+  } else if (action === "drop-session") {
+    const sessionId = target.dataset.id;
+    if (!window.confirm("结束这组未完成练习吗？")) return;
+    store.sessionTombstones[sessionId] = Date.now();
+    store.activeSessions = (store.activeSessions || []).filter((session) => session.id !== sessionId);
+    if (state.session?.id === sessionId) state.session = null;
+    store.currentSession = store.activeSessions[0] || null;
+    store.currentSessionUpdatedAt = Date.now();
+    saveStore();
+    scheduleCloudSync();
+    render();
+    showToast("已结束这组练习");
   } else if (action === "leave-practice") {
     if (state.session) persistSession();
     state.overlay = null;
@@ -2022,12 +2182,22 @@ async function boot() {
   render();
   try {
     await Promise.all([loadCatalog(), loadCloudConfig()]);
-    if (state.session && !state.session.questions?.length) {
-      state.session = null;
-      store.currentSession = null;
+    const validActiveSessions = (store.activeSessions || []).filter(
+      (session) => session?.id && Array.isArray(session.questions) && session.questions.length
+    );
+    if (validActiveSessions.length !== (store.activeSessions || []).length) {
+      const validIds = new Set(validActiveSessions.map((session) => session.id));
+      for (const session of store.activeSessions || []) {
+        if (session?.id && !validIds.has(session.id)) {
+          store.sessionTombstones[session.id] = Date.now();
+        }
+      }
+      store.activeSessions = validActiveSessions;
+      store.currentSession = validActiveSessions[0] || null;
       store.currentSessionUpdatedAt = Date.now();
       saveStore();
     }
+    state.session = null;
   } catch (error) {
     document.querySelector("#view").innerHTML = `
       <div class="empty-state">

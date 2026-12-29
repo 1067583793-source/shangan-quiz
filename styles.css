@@ -430,6 +430,101 @@ input:focus-visible {
   font-size: 12px;
 }
 
+.resume-section {
+  padding-top: 18px;
+}
+
+.resume-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.resume-card {
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid #c8d9d3;
+  border-radius: 8px;
+  background: var(--primary-soft);
+}
+
+.resume-card-main {
+  min-width: 0;
+  flex: 1;
+  padding: 12px;
+  border: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  background: transparent;
+  cursor: pointer;
+}
+
+.resume-card-main:hover {
+  background: #d4e8e1;
+}
+
+.resume-card-main .resume-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.resume-card-main strong,
+.resume-card-main .resume-copy > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.resume-card-main strong {
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.resume-card-main .resume-copy > span {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.resume-card-main .progress-line {
+  height: 4px;
+  margin-top: 8px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(23, 107, 91, 0.14);
+}
+
+.resume-card-main .progress-line span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+}
+
+.resume-card-remove {
+  width: 34px;
+  flex: 0 0 34px;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid rgba(23, 107, 91, 0.16);
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.resume-card-remove:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
 .list-panel {
   overflow: hidden;
   border: 1px solid var(--line);
@@ -1461,6 +1556,10 @@ button.module-row:hover {
 }
 
 @media (max-width: 420px) {
+  .resume-grid {
+    grid-template-columns: 1fr;
+  }
+
   .mode-grid {
     grid-template-columns: 1fr;
   }
