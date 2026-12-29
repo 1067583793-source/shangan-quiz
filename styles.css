@@ -955,6 +955,25 @@ button.module-row:hover {
   align-items: flex-start;
 }
 
+.wrong-row.is-clickable {
+  cursor: pointer;
+}
+
+.wrong-row.is-clickable:hover {
+  background: #f8faf7;
+}
+
+.wrong-detail-stem {
+  margin: 12px 0 0;
+  font-size: 17px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.wrong-detail-options {
+  margin-top: 14px;
+}
+
 .wrong-main {
   min-width: 0;
   flex: 1;

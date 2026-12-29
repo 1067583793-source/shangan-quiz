@@ -58,6 +58,22 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
+function cleanExplanation(text, answer) {
+  let result = String(text || "")
+    .replaceAll("*打师六", "")
+    .replaceAll('*打开粉"师', "");
+  const answerText = [...(answer || [])].sort().join("");
+  const conclusion = /(?:正确答案(?:为|是)|答案(?:为|是|选)|本题(?:应)?选|应(?:该)?选|故(?:本题)?选|因此(?:本题)?选|所以(?:本题)?选|故选)/g;
+  const matches = [...result.matchAll(conclusion)];
+  if (answerText && matches.length) {
+    const last = matches[matches.length - 1];
+    result = `${result.slice(0, last.index + last[0].length)}${answerText}。`;
+  }
+  return result
+    .replace(/([A-Da-d]{1,4})[Oo](?=[^A-Za-z]|$)/g, (_, letters) => letters.toUpperCase())
+    .trim();
+}
+
 function todayKey(date = new Date()) {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, "0");
@@ -168,6 +184,7 @@ const state = {
   result: null,
   wrongFilter: "all",
   wrongLimit: 30,
+  wrongDetailId: null,
   multiSelected: [],
   loading: false
 };
@@ -797,7 +814,7 @@ function submitAnswer(selected) {
   const outcome = recordAttempt(question, normalized, correct);
   state.multiSelected = [];
   persistSession();
-  render();
+  updatePracticeAfterSubmit(question, state.session.answers[question.id]);
   if (outcome.removedFromWrong) {
     showToast("已连续答对 2 次，这道题已移出错题本");
   }
@@ -809,7 +826,7 @@ function nextQuestion() {
     state.session.index += 1;
     state.multiSelected = [];
     persistSession();
-    render();
+    renderPracticeOnly();
   } else {
     finishSession();
   }
@@ -1116,10 +1133,10 @@ function renderWrong() {
                 .map((question) => {
                   const bank = findBank(question.bankId);
                   return `
-                    <div class="wrong-row">
+                    <div class="wrong-row is-clickable" data-action="open-wrong" data-id="${question.id}" role="button" tabindex="0">
                       <div class="wrong-main">
                         <p>${escapeHtml(question.stem)}</p>
-                        <span>${escapeHtml(bank?.shortName || question.bankId)} · ${escapeHtml(question.chapter)} · 错 ${question.wrongCount || 1} 次</span>
+                        <span>${escapeHtml(bank?.shortName || question.bankId)} · ${escapeHtml(question.chapter)} · 错 ${question.wrongCount || 1} 次 · 点击查看解析并重做</span>
                       </div>
                       <button class="row-remove" data-action="remove-wrong" data-id="${question.id}" aria-label="移出错题本">${icon("trash", "small")}</button>
                     </div>
@@ -1315,6 +1332,50 @@ function renderData() {
   `;
 }
 
+function feedbackPanelHtml(question, answer) {
+  const explanation = cleanExplanation(question.explanation, question.answer);
+  return `
+    <div class="feedback-panel ${answer.correct ? "" : "is-wrong"}">
+      <div class="feedback-title">
+        ${icon(answer.correct ? "checkCircle" : "xCircle", "small")}
+        <span>${answer.correct ? "回答正确" : `回答错误，你选了 ${escapeHtml(answerText(answer.selected))}`}</span>
+      </div>
+      <div class="feedback-answer">正确答案：${escapeHtml(answerText(question.answer))}${question.type === "multi" ? "（多选题）" : ""}</div>
+      <p class="feedback-explanation">${escapeHtml(explanation || "本题解析暂未完整识别，可结合原书页码复核。")}</p>
+      <div class="feedback-source">原书第 ${question.page || "—"} 页 · 第 ${question.sourceNo || "—"} 题</div>
+    </div>
+  `;
+}
+
+function updatePracticeAfterSubmit(question, answer) {
+  const session = state.session;
+  const correctKeys = new Set(question.answer || []);
+  const selectedKeys = new Set(answer.selected || []);
+  document.querySelectorAll('[data-action="choose-option"]').forEach((button) => {
+    const key = button.dataset.key;
+    button.disabled = true;
+    button.classList.remove("is-selected", "is-correct", "is-wrong");
+    if (correctKeys.has(key)) button.classList.add("is-correct");
+    else if (selectedKeys.has(key)) button.classList.add("is-wrong");
+  });
+  document.querySelector('[data-action="submit-multi"]')?.remove();
+  document.querySelector(".question-card")?.insertAdjacentHTML("beforeend", feedbackPanelHtml(question, answer));
+  const track = document.querySelector(".practice-progress .progress-track span");
+  if (track) {
+    track.style.width = `${Math.min(100, Math.round(((session.index + 1) / session.questions.length) * 100))}%`;
+  }
+  const isLast = session.index === session.questions.length - 1;
+  const actions = document.querySelector(".practice-actions");
+  if (actions) {
+    actions.innerHTML = `<button class="button" data-action="next-question">${isLast ? "查看本次结果" : "下一题"} ${icon("arrowRight", "small")}</button>`;
+  }
+}
+
+function renderPracticeOnly() {
+  const view = document.querySelector("#view");
+  view.innerHTML = renderPractice();
+}
+
 function renderPractice() {
   const session = state.session;
   const question = currentQuestion();
@@ -1378,21 +1439,7 @@ function renderPractice() {
             ? `<button class="button full" style="margin-top:12px" data-action="submit-multi" ${selected.length ? "" : "disabled"}>${icon("check", "small")}确认答案</button>`
             : ""
         }
-        ${
-          submitted
-            ? `
-              <div class="feedback-panel ${answer.correct ? "" : "is-wrong"}">
-                <div class="feedback-title">
-                  ${icon(answer.correct ? "checkCircle" : "xCircle", "small")}
-                  <span>${answer.correct ? "回答正确" : `回答错误，你选了 ${escapeHtml(answerText(answer.selected))}`}</span>
-                </div>
-                <div class="feedback-answer">正确答案：${escapeHtml(answerText(question.answer))}${question.type === "multi" ? "（多选题）" : ""}</div>
-                <p class="feedback-explanation">${escapeHtml(question.explanation || "本题解析暂未完整识别，可结合原书页码复核。")}</p>
-                <div class="feedback-source">原书第 ${question.page || "—"} 页 · 第 ${question.sourceNo || "—"} 题</div>
-              </div>
-            `
-            : ""
-        }
+        ${submitted ? feedbackPanelHtml(question, answer) : ""}
       </article>
       <div class="practice-actions">
         ${
@@ -1676,6 +1723,54 @@ function renderOverlay() {
     }
   }
 
+  if (state.overlay === "wrong-detail") {
+    const question = store.wrong[state.wrongDetailId];
+    title = "错题详情";
+    if (!question) {
+      body = `<div class="empty-state"><p>这道错题已不在当前错题本中</p></div>`;
+      foot = `<button class="button full secondary" data-action="close-overlay">关闭</button>`;
+    } else {
+      const correct = new Set(question.answer || []);
+      const lastChoice = new Set(question.lastChoice || []);
+      const bank = findBank(question.bankId);
+      body = `
+        <div class="question-meta">
+          <span class="type-pill ${question.type || "single"}">${questionTypeLabel(question.type)}</span>
+          <span>${escapeHtml(bank?.shortName || "")}</span>
+          <span>${escapeHtml(question.chapter || "")}</span>
+        </div>
+        <h2 class="wrong-detail-stem">${escapeHtml(question.stem || "")}</h2>
+        <div class="option-list wrong-detail-options">
+          ${(question.options || [])
+            .map((option) => {
+              let statusClass = "";
+              if (correct.has(option.key)) statusClass = "is-correct";
+              else if (lastChoice.has(option.key)) statusClass = "is-wrong";
+              return `
+                <button class="option-button ${statusClass}" disabled>
+                  <span class="option-key">${escapeHtml(option.key)}</span>
+                  <span class="option-text">${escapeHtml(option.text || "")}</span>
+                </button>
+              `;
+            })
+            .join("")}
+        </div>
+        <div class="feedback-panel ${lastChoice.size ? "is-wrong" : ""}">
+          <div class="feedback-title">${icon("lightbulb", "small")}<span>正确答案：${escapeHtml(answerText(question.answer))}</span></div>
+          <div class="feedback-answer">最近错选：${escapeHtml(answerText(question.lastChoice))} · 已错 ${question.wrongCount || 1} 次</div>
+          <p class="feedback-explanation">${escapeHtml(cleanExplanation(question.explanation, question.answer) || "暂无解析")}</p>
+          <div class="feedback-source">原书第 ${question.page || "—"} 页 · 第 ${question.sourceNo || "—"} 题</div>
+        </div>
+      `;
+      foot = `
+        <div class="account-actions">
+          <button class="button secondary" data-action="close-overlay">关闭</button>
+          <button class="button" data-action="retry-wrong-detail">${icon("rotateCcw", "small")}重做这道题</button>
+        </div>
+      `;
+    }
+  }
+
   root.innerHTML = `
     <div class="sheet-backdrop" id="sheetBackdrop">
       <section class="bottom-sheet" role="dialog" aria-modal="true" aria-label="${title}">
@@ -1863,6 +1958,25 @@ document.addEventListener("click", async (event) => {
     state.wrongFilter = target.dataset.filter;
     state.wrongLimit = 30;
     render();
+  } else if (action === "open-wrong") {
+    state.wrongDetailId = target.dataset.id;
+    state.overlay = "wrong-detail";
+    renderOverlay();
+  } else if (action === "retry-wrong-detail") {
+    const question = store.wrong[state.wrongDetailId];
+    if (!question) {
+      showToast("这道错题已不在错题本中");
+      closeOverlay();
+      return;
+    }
+    state.overlay = null;
+    state.session = createSession([question], {
+      mode: "wrong",
+      title: "错题重做",
+      subtitle: "1 题 · 连续答对两次移出错题本"
+    });
+    persistSession();
+    setView("practice");
   } else if (action === "remove-wrong") {
     store.wrongTombstones[target.dataset.id] = Date.now();
     delete store.wrong[target.dataset.id];
@@ -1893,6 +2007,14 @@ document.addEventListener("input", (event) => {
   document.querySelectorAll(".module-row").forEach((row) => {
     row.classList.toggle("hidden", Boolean(keyword) && !row.dataset.search.includes(keyword));
   });
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  const target = event.target.closest?.('[data-action="open-wrong"]');
+  if (!target) return;
+  event.preventDefault();
+  target.click();
 });
 
 async function boot() {

@@ -18,6 +18,18 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
+function cleanExplanation(text, answer) {
+  let result = String(text || "").replaceAll("*打师六", "").replaceAll('*打开粉"师', "");
+  const answerText = [...(answer || [])].sort().join("");
+  const conclusion = /(?:正确答案(?:为|是)|答案(?:为|是|选)|本题(?:应)?选|应(?:该)?选|故(?:本题)?选|因此(?:本题)?选|所以(?:本题)?选|故选)/g;
+  const matches = [...result.matchAll(conclusion)];
+  if (answerText && matches.length) {
+    const last = matches[matches.length - 1];
+    result = `${result.slice(0, last.index + last[0].length)}${answerText}。`;
+  }
+  return result.replace(/([A-Da-d]{1,4})[Oo](?=[^A-Za-z]|$)/g, (_, letters) => letters.toUpperCase()).trim();
+}
+
 function formatNumber(value) {
   return Number(value || 0).toLocaleString("zh-CN");
 }
@@ -247,7 +259,7 @@ function renderWrongCard(question) {
       <div class="admin-answer-line">正确答案：${escapeHtml(answer)}${choice ? ` · 最近错选：${escapeHtml(choice)}` : ""}</div>
       <details>
         <summary>查看解析与原书页码</summary>
-        <p>${escapeHtml(question.explanation || "暂无解析")}</p>
+        <p>${escapeHtml(cleanExplanation(question.explanation, question.answer) || "暂无解析")}</p>
         <p>原书第 ${escapeHtml(question.page || "—")} 页 · 第 ${escapeHtml(question.sourceNo || "—")} 题</p>
       </details>
     </article>
