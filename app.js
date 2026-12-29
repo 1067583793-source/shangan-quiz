@@ -71,6 +71,7 @@ function cleanExplanation(text, answer) {
   }
   return result
     .replace(/([A-Da-d]{1,4})[Oo](?=[^A-Za-z]|$)/g, (_, letters) => letters.toUpperCase())
+    .replace(/(?:基础篇|拓展篇|单项选择题|多项选择题|判断题)[。.\s]*$/g, "")
     .trim();
 }
 

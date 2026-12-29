@@ -27,7 +27,10 @@ function cleanExplanation(text, answer) {
     const last = matches[matches.length - 1];
     result = `${result.slice(0, last.index + last[0].length)}${answerText}。`;
   }
-  return result.replace(/([A-Da-d]{1,4})[Oo](?=[^A-Za-z]|$)/g, (_, letters) => letters.toUpperCase()).trim();
+  return result
+    .replace(/([A-Da-d]{1,4})[Oo](?=[^A-Za-z]|$)/g, (_, letters) => letters.toUpperCase())
+    .replace(/(?:基础篇|拓展篇|单项选择题|多项选择题|判断题)[。.\s]*$/g, "")
+    .trim();
 }
 
 function formatNumber(value) {
